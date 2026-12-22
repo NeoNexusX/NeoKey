@@ -1,0 +1,136 @@
+name: Release NeoKey
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neokey-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: node --test tests/*.test.mjs
+      - name: Set release version
+        id: version
+        run: |
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const {version} = require('./src-tauri/tauri.conf.json')
+          const [major, minor, patch] = version.split('.').map(Number)
+          console.log(`version=${major}.${minor}.${patch + Number(process.env.GITHUB_RUN_NUMBER) - 1}`)
+          NODE
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows-x64
+            file: NeoKey.exe
+          - os: macos-26
+            artifact: macos-universal
+            file: NeoKey.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Select Rust stable
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+            !src-tauri/target/**/bundle
+          key: cargo-${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml') }}
+      - name: Test and build Windows portable executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAURI_CONFIG: '{"version":"${{ needs.prepare.outputs.version }}"}'
+        run: |
+          cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath src-tauri/target/release/neokey.exe -Destination NeoKey.exe
+          if ((Get-Item NeoKey.exe).VersionInfo.ProductVersion -ne $env:VERSION) {
+            throw "Unexpected Windows version"
+          }
+      - name: Test and bundle both Mac architectures
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo test --locked --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml
+          npx --yes @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin \
+            --config "{\"version\":\"$VERSION\"}" -- --locked
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          app="$bundle/macos/NeoKey.app"
+          plist="$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"
+          binary="$(plutil -extract CFBundleExecutable raw "$plist")"
+          lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
+          cp "$bundle"/dmg/*.dmg NeoKey.dmg
+          hdiutil verify NeoKey.dmg
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Publish both verified downloads
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.prepare.outputs.version }}
+        run: |
+          test -s NeoKey.exe
+          test -s NeoKey.dmg
+          sha256sum NeoKey.exe NeoKey.dmg > SHA256SUMS.txt
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -qx false; then
+            echo "Release $TAG is already published."
+            exit 0
+          fi
+          gh release create "$TAG" NeoKey.exe NeoKey.dmg SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "NeoKey $TAG" --latest \
+            --notes "Windows x64 请下载 NeoKey.exe。macOS 13 及以上请下载 NeoKey.dmg，支持 Apple 芯片和 Intel。首次启动后请从系统托盘或菜单栏打开面板。
+
+          Windows 版未签名。Mac 版使用临时签名，未经 Apple 公证。"

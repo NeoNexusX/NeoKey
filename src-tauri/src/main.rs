@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bluetooth;
+mod devices;
 mod keyboard;
 mod logbook;
-use keyboard::{Board, Request};
+
+use keyboard::{DeviceChoice, Request};
 use std::{
     sync::{mpsc, Mutex},
     time::Duration,
@@ -17,40 +20,95 @@ type Reading = Result<logbook::Reading, String>;
 
 enum Work {
     Inspect {
+        device_id: Option<String>,
         request: Option<Request>,
+        refresh: bool,
         reply: tauri::async_runtime::Sender<Reading>,
     },
     Exit,
 }
 
-// One worker owns all HID transactions, even before the first panel is opened.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GlassMode {
+    Regular,
+    Clear,
+    Frosted,
+    Solid,
+}
+
+#[cfg(target_os = "macos")]
+fn macos_effects(mode: GlassMode) -> Option<tauri::utils::config::WindowEffectsConfig> {
+    use tauri::window::{Effect, EffectState, EffectsBuilder};
+    match mode {
+        GlassMode::Regular => Some(
+            EffectsBuilder::new()
+                .effects([Effect::LiquidGlassRegular, Effect::Sidebar])
+                .state(EffectState::Active)
+                .build(),
+        ),
+        GlassMode::Clear => Some(
+            EffectsBuilder::new()
+                .effects([Effect::LiquidGlassClear, Effect::HudWindow])
+                .state(EffectState::Active)
+                .build(),
+        ),
+        GlassMode::Frosted => Some(
+            EffectsBuilder::new()
+                .effects([Effect::HudWindow, Effect::Sidebar])
+                .state(EffectState::Active)
+                .build(),
+        ),
+        GlassMode::Solid => None,
+    }
+}
+
+// One worker owns all HID & Bluetooth transactions, even before the first panel is opened.
 // Each manual read or write starts a fresh sampling interval.
 fn monitor(app: AppHandle, jobs: mpsc::Receiver<Work>) {
     let mut wait = Duration::ZERO;
+    let mut active_id: Option<String> = None;
+
     loop {
-        let (request, reply) = match jobs.recv_timeout(wait) {
-            Ok(Work::Inspect { request, reply }) => (request, Some(reply)),
-            Err(mpsc::RecvTimeoutError::Timeout) => (None, None),
+        let (device_id, request, refresh, reply) = match jobs.recv_timeout(wait) {
+            Ok(Work::Inspect {
+                device_id,
+                request,
+                refresh,
+                reply,
+            }) => {
+                if let Some(ref id) = device_id {
+                    active_id = Some(id.clone());
+                }
+                (
+                    device_id.or_else(|| active_id.clone()),
+                    request,
+                    refresh,
+                    Some(reply),
+                )
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => (active_id.clone(), None, true, None),
             Ok(Work::Exit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 app.exit(0);
                 return;
             }
         };
 
-        let result = Board::open()
-            .and_then(|mut board| board.snapshot(request))
-            .map(|device| logbook::capture(&app, device));
+        let result = devices::inspect_device(device_id.as_deref(), request, refresh)
+            .map(|(choices, device)| logbook::capture(&app, choices, device));
+
         let (seconds, tooltip) = match &result {
             Ok(reading) => {
                 let device = &reading.device;
-                let (interval, link) = if device.wireless {
-                    (600, "2.4G")
-                } else {
-                    (120, "USB")
+                active_id = Some(device.id.clone());
+                let interval = if device.wireless { 600 } else { 120 };
+                let tail = match device.level {
+                    Some(level) => format!("{level}%"),
+                    None => "已连接".to_owned(),
                 };
                 (
                     interval,
-                    format!("NeoKey · ATK V75X · {link} · {}%", device.level),
+                    format!("NeoKey · {} · {} · {tail}", device.name, device.transport),
                 )
             }
             Err(_) => (60, "NeoKey · 键盘未连接".to_owned()),
@@ -68,11 +126,39 @@ fn monitor(app: AppHandle, jobs: mpsc::Receiver<Work>) {
 }
 
 #[tauri::command]
-async fn inspect(jobs: tauri::State<'_, mpsc::Sender<Work>>, request: Option<Request>) -> Reading {
+async fn inspect(
+    jobs: tauri::State<'_, mpsc::Sender<Work>>,
+    device_id: Option<String>,
+    request: Option<Request>,
+    refresh: Option<bool>,
+) -> Reading {
     let (reply, mut result) = tauri::async_runtime::channel(1);
-    jobs.send(Work::Inspect { request, reply })
-        .map_err(|_| "后台采样已停止")?;
+    jobs.send(Work::Inspect {
+        device_id,
+        request,
+        refresh: refresh.unwrap_or(false),
+        reply,
+    })
+    .map_err(|_| "后台采样已停止")?;
     result.recv().await.ok_or("键盘通信任务被中断")?
+}
+
+#[tauri::command]
+async fn list_devices() -> Vec<DeviceChoice> {
+    tauri::async_runtime::spawn_blocking(|| devices::discover_all(true).2)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_glass(mode: GlassMode, window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    window
+        .set_effects(macos_effects(mode))
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (mode, window);
+    Ok(())
 }
 
 fn open_panel(app: &AppHandle) {
@@ -85,9 +171,20 @@ fn open_panel(app: &AppHandle) {
             Some(panel) => panel,
             None => {
                 let config = &app.config().app.windows[0];
-                match WebviewWindowBuilder::from_config(&app, config)
-                    .and_then(|builder| builder.build())
-                {
+                let builder = WebviewWindowBuilder::from_config(&app, config);
+                #[cfg(target_os = "macos")]
+                let builder = builder.map(|builder| {
+                    let builder = builder
+                        .transparent(true)
+                        .title_bar_style(tauri::TitleBarStyle::Overlay)
+                        .hidden_title(true)
+                        .traffic_light_position(tauri::LogicalPosition::new(18.0, 36.0));
+                    match macos_effects(GlassMode::Regular) {
+                        Some(effects) => builder.effects(effects),
+                        None => builder,
+                    }
+                });
+                match builder.and_then(|builder| builder.build()) {
                     Ok(panel) => panel,
                     Err(error) => {
                         eprintln!("NeoKey 窗口创建失败: {error}");
@@ -117,11 +214,9 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => open_panel(app),
-            "exit" => {
-                // Let any in-flight configuration write finish before exiting.
-                if app.state::<mpsc::Sender<Work>>().send(Work::Exit).is_err() {
-                    app.exit(0);
-                }
+            // Let any in-flight configuration write finish before exiting.
+            "exit" if app.state::<mpsc::Sender<Work>>().send(Work::Exit).is_err() => {
+                app.exit(0);
             }
             _ => {}
         })
@@ -197,6 +292,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             inspect,
+            list_devices,
+            set_glass,
             logbook::history,
             window_action,
             window_is_focused
@@ -210,7 +307,7 @@ fn main() {
             }
             if let tauri::WindowEvent::Focused(focused) = event {
                 if let Some(webview) = window.get_webview_window(window.label()) {
-                    let _ = webview.eval(&format!(
+                    let _ = webview.eval(format!(
                         "document.documentElement.classList.toggle('inactive', {})",
                         !focused
                     ));

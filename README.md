@@ -1,6 +1,6 @@
 # NeoKey
 
-ATK V75X 本地桌面控制器。调节灯效和键盘参数，记录电量、充电和无线续航。无需登录。
+ATK V75X 与蓝牙键盘本地桌面控制器（原生支持 ATK V75X USB/2.4G/蓝牙，以及 macOS 下的 Filco MINILA-R 等蓝牙键盘）。调节灯效与键盘参数，记录电量、充电和无线续航。无需登录。
 
 [下载最新版](https://github.com/NeoNexusX/NeoKey/releases/latest) · [自动构建](https://github.com/NeoNexusX/NeoKey/actions/workflows/release.yml)
 
@@ -19,33 +19,33 @@ Windows 版未签名。Mac 版使用临时签名，未经 Apple 公证，系统�
 - 关闭窗口即可隐藏面板，后台继续采样。要完全退出，右击托盘或菜单栏图标，选择「退出 NeoKey」。
 - 托盘无法创建时会直接显示窗口，此时关闭窗口会退出程序。
 
-切到 USB 有线档，或使用已配对的 2.4G 接收器。两者都在时优先有线。键盘休眠时先按键唤醒，再点右上角的刷新按钮。更换连接后可手动刷新。
+支持 USB 有线、2.4G 接收器及 macOS 蓝牙连接；同一把 ATK V75X 多种连接并存时按 `USB > 2.4G > 蓝牙` 自动择优。顶栏设备下拉框可在多把已连接键盘（如 **ATK V75X** 与 **Filco MINILA-R**）间即时切换。键盘休眠时先按键唤醒，再点右上角刷新按钮。
 
-顶部显示连接状态。灯效和键盘参数并排显示，下方是电量曲线、充电记录和续航估算。
+顶部显示设备切换下拉、连接状态胶囊、玻璃效果切换按钮（macOS）与刷新按钮。灯效和键盘参数并排显示，下方是电量曲线、充电记录和续航估算。
 
-- **灯效**：选择效果、亮度、速度和颜色。调整只停留在界面上，点按“应用”后才会写入键盘，“还原”放弃更改。不同效果可调的项目不同，不适用的控件显示为灰色。提供 18 种内置效果和关闭背光。
-- **键盘**：点按 Windows 或 macOS 立即切换系统模式，Win、Alt 和功能键的行为会随之改变。回报率、休眠、无冲、低延迟、Win 锁、WASD 互换和 Logo 亮度可用下拉框调节。选定后立即写入并回读确认。固件版本只读。
-- **电池**：鼠标悬停或按左右方向键可逐次查看电量采样。充电记录按时间倒序排列，滚动列表可查看最近 90 天的记录。每行显示开始时间、时长和电量变化，悬停可查看结束时间。充电记录按上报状态 02 或有线电量上升分组，状态 01 时也观察到电量上升的记录标记为推测。时间为采样可见时间，可能不包含实际充电的首尾。
+- **灯效**：在 ATK V75X 有线 / 2.4G 模式下选择效果、亮度、速度和颜色。调整只停留在界面上，点按“应用”后才会写入键盘，“还原”放弃更改。不同效果可调的项目不同，不适用的控件显示为灰色。提供 18 种内置效果和关闭背光。蓝牙与无背光键盘自动只读隐藏。
+- **键盘**：在 ATK V75X 有线 / 2.4G 模式下支持全部硬件参数（Windows/macOS、回报率、休眠、无冲、低延迟、Win 锁、WASD 互换、Logo 亮度），选定后立即写入并回读确认。在 macOS 蓝牙模式下（如 ATK V75X 蓝牙、Filco MINILA-R），自动读取固件版本、回报率与无冲能力，并通过 macOS 原生单设备 `hidutil` 实时控制 **Windows/macOS 键位（Option/Command 互换）**、**Win 锁** 与 **WASD 互换**（仅作用于当前选中的键盘）。
+- **电池**：鼠标悬停或按左右方向键可逐次查看电量采样，支持按设备过滤。ATK V75X 蓝牙模式通过 macOS 系统 BLE 电量服务实时采集并记录曲线；未上报电量的蓝牙设备（如 Filco MINILA-R）如实提示未上报电量。充电记录按时间倒序排列，滚动列表可查看最近 90 天的记录。每行显示开始时间、时长和电量变化，悬停可查看结束时间。充电记录按上报状态 02 或有线电量上升分组，状态 01 时也观察到电量上升的记录标记为推测。时间为采样可见时间，可能不包含实际充电的首尾。
 
 拖动顶栏空白处可移动窗口，双击顶栏可最大化或还原。
 
 ## macOS 外观
 
-macOS 26 及以上使用原生 Liquid Glass，macOS 13 至 15 回退到系统毛玻璃。开启「降低透明度」后面板改为不透明底色。系统模式开关只改变键盘按键映射，窗口外观跟随运行 NeoKey 的系统。
+macOS 26 及以上默认使用原生 Liquid Glass，macOS 13 至 15 自动回退到系统毛玻璃。顶栏提供玻璃效果切换按钮，可实时切换 **液态玻璃**（`liquidGlassRegular`）、**极透玻璃**（`liquidGlassClear`）、**经典磨砂**（`hudWindow`）与 **纯色不透明** 四种外观并自动保存偏好。系统模式开关只改变键盘按键映射，窗口外观跟随运行 NeoKey 的系统与所选玻璃模式。
 
-[macOS 窗口配置](src-tauri/tauri.macos.conf.json) 通过 Tauri 的 [windowEffects](https://v2.tauri.app/reference/config/#windoweffects) 设置 `liquidGlassRegular` 和 `sidebar`。透明 WebView 需要 `macOSPrivateApi` 及对应的 Cargo 特性，本配置用于站外分发。面板和顶栏的透明度由 [studio.css](ui/studio.css) 中的 `.macos` 规则控制。
+[macOS 窗口配置](src-tauri/tauri.macos.conf.json) 与 [main.rs](src-tauri/src/main.rs) 共同通过 Tauri 的 [windowEffects](https://v2.tauri.app/reference/config/#windoweffects) 启用原生玻璃并校准红绿灯位置，无论通过 Tauri CLI 还是直接 `cargo build` 构建都能生效。透明 WebView 需要 `macOSPrivateApi` 及对应的 Cargo 特性，本配置用于站外分发。面板和顶栏的通透度与玻璃高光由 [studio.css](ui/studio.css) 中的 `.macos` 规则控制。
 
 ## 电池数据与隐私
 
 NeoKey 在后台自动采样，有线每 2 分钟、无线每 10 分钟。读取失败后每分钟重试。启动、打开面板时的读取、手动刷新和设置回读都会记录，并从本次读取重新计时。休眠和系统调度可能延长间隔。退出程序后停止采样。
 
-沿用原有数据目录。记录保存在 Tauri 的 app_local_data_dir 下的 `battery.jsonl`。Windows 路径为 `%LOCALAPPDATA%\local.v75x.studio\battery.jsonl`。macOS 路径为 `~/Library/Application Support/local.v75x.studio/battery.jsonl`。文件持续追加，应用读取最近 90 天。每行仅含 Unix 毫秒时间、电量、状态码、是否无线、固件版本。同一系统用户下按一把键盘设计，未使用序列号区分多台。没有网络上传、按键监听、固件更新或开机自启。
+沿用原有数据目录。记录保存在 Tauri 的 app_local_data_dir 下的 `battery.jsonl`。Windows 路径为 `%LOCALAPPDATA%\local.v75x.studio\battery.jsonl`。macOS 路径为 `~/Library/Application Support/local.v75x.studio/battery.jsonl`。文件持续追加，应用读取最近 90 天。每行仅含 Unix 毫秒时间、电量、状态码、是否无线、固件版本及可选的设备标识与连接方式（向后兼容旧记录）。没有网络上传、按键监听、固件更新或开机自启。
 
 连续无线观测达到 1 小时且净下降至少 10 个百分点，才根据该段平均速度估算剩余时间，结果显示在当前电量旁。相邻无线样本间隔超过 16 分钟、报告充电、电量上升、固件或连接变化会重新分段。满电续航用每段的小时数 × 100 ÷ 下降百分点折算，取最近最多三段的中位数。有六段后，同最早三段中位数比较。耗电受背光和休眠影响，固件没有提供电池健康度、实际容量、循环数或寿命终止日期。
 
 ## 设备范围与保护
 
-仅使用厂商 HID 集合 FF1C:0092、报告 04 和 64 字节帧。USB 320F:5055 按 V75X 产品名筛选。2.4G 320F:5088 支持指定 V75X 接收器。曾报告 VGN VXE75 的接收器另核对键盘返回的版本 1.10 与 80 键标志，未通过时只读。蓝牙与其他系列未适配。
+有线与 2.4G 模式仅使用厂商 HID 集合 FF1C:0092、报告 04 和 64 字节帧。USB 320F:5055 按 V75X 产品名筛选。2.4G 320F:5088 支持指定 V75X 接收器。曾报告 VGN VXE75 的接收器另核对键盘返回的版本 1.10 与 80 键标志，未通过时只读。蓝牙模式（macOS）通过系统只读接口读取设备信息与 BLE 电量（不打开按键输入通道），并通过系统原生单设备 `hidutil` 提供键位映射控制；实测 ATK V75X 蓝牙固件未开放灯效/硬件参数通道，灯效和硬件设置仍需有线或 2.4G。
 
 后端串行读写，查询码为 03、05、1A。写入前核对设备、版本及字段原值，再读完整的 56 字节配置并保留其他字段，用 06 写回。有线单包，无线 24+24+8。写后两次核验，回读不符显示错误。无线掉线可能出现部分写入，恢复连接后请检查，避免同时使用其他键盘驱动。没有通用 USB 写入接口。
 
@@ -63,7 +63,7 @@ node --test tests/model.test.mjs
 
 窗口外观定义在 `tauri.conf.json`。Windows 通过 `tauri.windows.conf.json` 启用自绘标题栏。macOS 将原生窗口按钮叠放在顶栏上。Linux 保留系统标题栏。窗口按钮和拖动只通过 `window_action` 这一个命令访问窗口，没有开放的通用窗口接口。
 
-常规测试不访问硬件。只读实机检查可用 `cargo test --release --manifest-path src-tauri/Cargo.toml read_device -- --ignored --nocapture`。另有带环境变量保护的硬件写回测试，仅用于有人看护的有线 v1.10 测试。
+常规测试不访问硬件。只读实机检查可用 `cargo test --release --manifest-path src-tauri/Cargo.toml read_device -- --ignored --nocapture`，蓝牙 HID 只读探测可用 `cargo test --release --manifest-path src-tauri/Cargo.toml probe_bluetooth -- --ignored --nocapture`。另有带环境变量保护的硬件写回测试，仅用于有人看护的有线 v1.10 测试。
 
 ## 自动发布
 

@@ -24,23 +24,65 @@ pub struct Light {
     pub rgb: [u8; 3],
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeviceChoice {
+    pub id: String,
+    pub name: String,
+    pub transport: String,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Capabilities {
+    pub light: bool,
+    pub mode: bool,
+    pub rate: bool,
+    pub sleep: bool,
+    pub nkro: bool,
+    pub low_latency: bool,
+    pub win_lock: bool,
+    pub swapped: bool,
+    pub logo_brightness: bool,
+}
+
+impl Capabilities {
+    pub fn all(enabled: bool) -> Self {
+        Self {
+            light: enabled,
+            mode: enabled,
+            rate: enabled,
+            sleep: enabled,
+            nkro: enabled,
+            low_latency: enabled,
+            win_lock: enabled,
+            swapped: enabled,
+            logo_brightness: enabled,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
+    pub id: String,
+    pub name: String,
     pub product: String,
     pub firmware: String,
+    pub transport: String,
     pub wireless: bool,
     pub writable: bool,
-    pub level: u8,
+    pub capabilities: Capabilities,
+    pub level: Option<u8>,
     pub code: u8,
-    pub mac: bool,
-    pub light: Light,
-    pub win_lock: bool,
+    pub mac: Option<bool>,
+    pub light: Option<Light>,
+    pub win_lock: Option<bool>,
     pub rate: Option<u16>,
-    pub low_latency: bool,
-    pub sleep: u16,
-    pub nkro: bool,
-    pub swapped: bool,
-    pub logo_brightness: u8,
+    pub low_latency: Option<bool>,
+    pub sleep: Option<u16>,
+    pub nkro: Option<bool>,
+    pub swapped: Option<bool>,
+    pub logo_brightness: Option<u8>,
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -203,6 +245,29 @@ pub struct Board {
     writable: bool,
 }
 impl Board {
+    /// Lightweight check whether an ATK V75X is currently present via USB or 2.4G dongle.
+    pub fn probe_choice() -> Option<DeviceChoice> {
+        let api = HidApi::new().ok()?;
+        for pid in [WIRED, DONGLE] {
+            let found = api.device_list().any(|d| {
+                d.vendor_id() == VID
+                    && d.product_id() == pid
+                    && d.usage_page() == 0xff1c
+                    && d.usage() == 0x92
+                    && matches_product(pid, d.product_string().unwrap_or(""))
+            });
+            if found {
+                return Some(DeviceChoice {
+                    id: "atk-v75x".into(),
+                    name: "ATK V75X".into(),
+                    transport: if pid == DONGLE { "2.4G" } else { "USB" }.into(),
+                    connected: true,
+                });
+            }
+        }
+        None
+    }
+
     pub fn open() -> Result<Self> {
         let api = HidApi::new().map_err(|e| format!("无法打开 HID 接口 · {e}"))?;
         for pid in [WIRED, DONGLE] {
@@ -358,21 +423,26 @@ impl Board {
             }
         }
         Ok(Snapshot {
+            id: "atk-v75x".into(),
+            name: "ATK V75X".into(),
             product: self.product.clone(),
             firmware: self.firmware.clone(),
+            transport: if self.wireless { "2.4G" } else { "USB" }.into(),
             wireless: self.wireless,
             writable: self.writable,
-            level: p[0],
+            capabilities: Capabilities::all(self.writable),
+            level: Some(p[0]),
             code: p[1],
-            mac: c[27] == 1,
-            light: Light::read(&c),
-            win_lock: c[Setting::WinLock as usize] != 0,
+            mac: Some(c[27] == 1),
+            light: Some(Light::read(&c)),
+            win_lock: Some(c[Setting::WinLock as usize] != 0),
             rate: Setting::rate(&c),
-            low_latency: c[Setting::LowLatency as usize] != 0,
-            sleep: Setting::sleep_seconds(&c),
-            nkro: c[Setting::Nkro as usize] != 0,
-            swapped: c[Setting::Swapped as usize] != 0,
-            logo_brightness: c[Setting::LogoBrightness as usize],
+            low_latency: Some(c[Setting::LowLatency as usize] != 0),
+            sleep: Some(Setting::sleep_seconds(&c)),
+            nkro: Some(c[Setting::Nkro as usize] != 0),
+            swapped: Some(c[Setting::Swapped as usize] != 0),
+            logo_brightness: Some(c[Setting::LogoBrightness as usize]),
+            detail: None,
         })
     }
 }
@@ -380,6 +450,26 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hidapi::BusType;
+
+    fn looks_like_v75x(name: &str) -> bool {
+        let normalized = name.to_ascii_lowercase().replace([' ', '-', '_'], "");
+        ["v75x", "vxe75", "atkv75", "vgnvxe"]
+            .iter()
+            .any(|needle| normalized.contains(needle))
+    }
+
+    fn is_bluetooth_vendor_candidate(
+        bus: BusType,
+        vid: u16,
+        usage_page: u16,
+        product: &str,
+    ) -> bool {
+        matches!(bus, BusType::Bluetooth)
+            && usage_page >= 0xff00
+            && (vid == VID || looks_like_v75x(product))
+    }
+
     fn fixture() -> Config {
         let mut c = [0u8; 56];
         c[1] = 1;
@@ -525,6 +615,27 @@ mod tests {
         assert!(!matches_product(DONGLE, "Wireless Gaming Keyboard"));
         assert!(matches_product(WIRED, "ATK V75X"));
         assert!(matches_product(DONGLE, "VGN VXE75 2.4G Dongle"));
+        assert!(looks_like_v75x("ATK V75X 5.0"));
+        assert!(looks_like_v75x("VXE75 BT1"));
+        assert!(!looks_like_v75x("MINILA-R Convertible"));
+        assert!(is_bluetooth_vendor_candidate(
+            BusType::Bluetooth,
+            VID,
+            0xff1c,
+            "ATK V75X 5.0"
+        ));
+        assert!(!is_bluetooth_vendor_candidate(
+            BusType::Bluetooth,
+            VID,
+            0x0001,
+            "ATK V75X 5.0"
+        ));
+        assert!(!is_bluetooth_vendor_candidate(
+            BusType::Usb,
+            VID,
+            0xff1c,
+            "ATK V75X"
+        ));
     }
     #[test]
     fn color_and_speed() {
@@ -555,12 +666,12 @@ mod tests {
         let original = b.config().unwrap();
         for (field, before, value) in [
             (Setting::Rate, d.rate.unwrap(), 500),
-            (Setting::Sleep, d.sleep, 180),
-            (Setting::Nkro, d.nkro.into(), 1),
-            (Setting::LowLatency, d.low_latency.into(), 1),
-            (Setting::WinLock, d.win_lock.into(), 0),
-            (Setting::Swapped, d.swapped.into(), 0),
-            (Setting::LogoBrightness, d.logo_brightness.into(), 4),
+            (Setting::Sleep, d.sleep.unwrap(), 180),
+            (Setting::Nkro, d.nkro.unwrap().into(), 1),
+            (Setting::LowLatency, d.low_latency.unwrap().into(), 1),
+            (Setting::WinLock, d.win_lock.unwrap().into(), 0),
+            (Setting::Swapped, d.swapped.unwrap().into(), 0),
+            (Setting::LogoBrightness, d.logo_brightness.unwrap().into(), 4),
         ] {
             let change = Change::Setting {
                 field,
@@ -568,6 +679,110 @@ mod tests {
                 value,
             };
             edited(&original, &change).unwrap();
+        }
+    }
+
+    /// Strictly read-only diagnostic to check whether a paired Bluetooth V75X exposes
+    /// Evision's vendor HID collection (FF1C:0092) or another vendor page.
+    /// Never opens typing (0x01:0x06) or consumer-control (0x0C:0x01) collections.
+    #[test]
+    #[ignore = "requires a paired Bluetooth keyboard; strictly read-only probe"]
+    fn probe_bluetooth() {
+        let api = HidApi::new().expect("无法初始化 HID 接口");
+        let mut saw_v75x_bt = false;
+        let mut probed_vendor = false;
+
+        println!("=== Bluetooth / Evision HID 枚举 ===");
+        for info in api.device_list() {
+            let product = info.product_string().unwrap_or("").trim();
+            let manufacturer = info.manufacturer_string().unwrap_or("").trim();
+            let bus = info.bus_type();
+            let vid = info.vendor_id();
+            let pid = info.product_id();
+            let up = info.usage_page();
+            let u = info.usage();
+
+            let is_bt = matches!(bus, BusType::Bluetooth);
+            let relevant = is_bt || vid == VID || looks_like_v75x(product);
+            if !relevant {
+                continue;
+            }
+            println!(
+                "bus={bus:?} vid={vid:04x} pid={pid:04x} usage={up:04x}:{u:04x} iface={} product={product:?} mfr={manufacturer:?}",
+                info.interface_number()
+            );
+
+            if is_bt && (vid == VID || looks_like_v75x(product)) {
+                saw_v75x_bt = true;
+            }
+
+            if !is_bluetooth_vendor_candidate(bus, vid, up, product) {
+                continue;
+            }
+            probed_vendor = true;
+            if up != 0xff1c || u != 0x0092 {
+                println!(
+                    "  -> 发现非 FF1C:0092 的蓝牙厂商集合 ({up:04x}:{u:04x})，尝试只读 GetFeatureReport..."
+                );
+                match info.open_device(&api) {
+                    Err(e) => println!("  -> 打开失败: {e}"),
+                    Ok(handle) => {
+                        for report_id in [0x05u8, 0x04] {
+                            let mut buf = [0u8; 64];
+                            buf[0] = report_id;
+                            match handle.get_feature_report(&mut buf) {
+                                Ok(n) => println!(
+                                    "  -> Feature Report {report_id:02X} ({n}B): {:02X?}",
+                                    &buf[..n]
+                                ),
+                                Err(e) => {
+                                    println!("  -> Feature Report {report_id:02X} 失败: {e}")
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+
+            println!("  -> 发现蓝牙 FF1C:0092 集合，尝试只读查询 (03/1A/05)...");
+            match info.open_device(&api) {
+                Err(e) => println!("  -> 打开失败: {e}"),
+                Ok(handle) => {
+                    let mut b = Board {
+                        handle,
+                        wireless: true,
+                        product: product.to_owned(),
+                        seq: 0,
+                        firmware: String::new(),
+                        writable: false,
+                    };
+                    match b.read(3, 38) {
+                        Ok(v) => {
+                            println!("  -> cmd 03 (版本): {:02X?}", &v[..v.len().min(32)]);
+                            if v.len() >= 30 && v[..2] == [0xaa, 0x55] {
+                                b.firmware = format!("{:X}.{:02X}", v[29], v[28]);
+                                println!("  -> 识别固件版本: {}", b.firmware);
+                            }
+                        }
+                        Err(e) => println!("  -> cmd 03 失败: {e}"),
+                    }
+                    match b.packet(26, 0, 0, &[]) {
+                        Ok(p) => println!("  -> cmd 1A (电量): {p:02X?}"),
+                        Err(e) => println!("  -> cmd 1A 失败: {e}"),
+                    }
+                    match b.config() {
+                        Ok(c) => println!("  -> cmd 05 (配置 56B): {:02X?}", c),
+                        Err(e) => println!("  -> cmd 05 失败: {e}"),
+                    }
+                }
+            }
+        }
+
+        if !saw_v75x_bt {
+            println!("结论: 当前未检测到已连接的蓝牙 V75X/VXE75 设备。请先将键盘切到蓝牙模式并与本机配对后再运行此探测。");
+        } else if !probed_vendor {
+            println!("结论: 已检测到蓝牙 V75X，但固件未暴露 FF1C:0092 或任何厂商 HID 集合，因此蓝牙模式不支持灯效/参数控制（仅可通过系统蓝牙电量服务读取电量）。");
         }
     }
 }

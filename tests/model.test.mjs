@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chargeSessions,estimate,observedDrop,status,isGap,runtimeTrend,sleepLabel,durationLabel,tone} from '../ui/model.mjs'
+import {chargeSessions,estimate,filterPointsByDevice,observedDrop,pointTransport,status,isGap,runtimeTrend,sleepLabel,durationLabel,tone} from '../ui/model.mjs'
 import {clock,stamp,ticks} from '../ui/chart.mjs'
 const pt=(m,level,wireless=false,code=1)=>({t:m*60000,level,wireless,code,firmware:'1.10'})
 test('wired 01 percent increase is labelled as inferred',()=>{
@@ -40,7 +40,8 @@ test('battery copy names the source of power and flags a low charge',()=>{
  assert.equal(status({...onBattery,level:14},[]),'电量偏低 · 正在使用电池')
  assert.equal(status({...onBattery,code:2},[]),'正在充电')
  assert.equal(status({code:1,wireless:false,level:100},[]),'电量已满')
- assert.deepEqual([[73,false,0],[14,false,0],[58,false,2]].map(([level,wireless,code])=>tone({level,wireless,code})),['normal','low','charging'])
+ assert.equal(status({code:0,wireless:true,level:null},[]),'设备未上报电量')
+ assert.deepEqual([[73,false,0],[14,false,0],[58,false,2],[null,true,0]].map(([level,wireless,code])=>tone({level,wireless,code})),['normal','low','charging','none'])
  assert.equal(tone(null),'normal')
 })
 
@@ -74,4 +75,15 @@ test('full-charge comparison requires six independent qualified periods',()=>{
  const trend=runtimeTrend(sessions)
  assert.equal(trend.segments,6);assert.equal(trend.change,-50)
  assert.equal(runtimeTrend([pt(0,70),pt(8,72)]).full,null)
+})
+
+test('multi-device battery points filter cleanly and distinguish 2.4G vs Bluetooth segments',()=>{
+ const legacy=pt(0,80,true)
+ const bt={...pt(10,78,true,0),device:'atk-v75x',transport:'蓝牙'}
+ const filco={...pt(12,60,true,0),device:'filco-minila-r',transport:'蓝牙'}
+ assert.equal(pointTransport(legacy),'2.4G')
+ assert.equal(pointTransport(bt),'蓝牙')
+ assert.equal(filterPointsByDevice([legacy,bt,filco],'atk-v75x').length,2)
+ assert.equal(filterPointsByDevice([legacy,bt,filco],'filco-minila-r').length,1)
+ assert.ok(isGap(legacy,bt))
 })

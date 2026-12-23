@@ -1,8 +1,14 @@
 // The V75X can report 01 even when its charge is rising. Preserve both sources of evidence.
 const minute = 60_000
 const hour = 60 * minute
+export const DEFAULT_DEVICE_ID = 'atk-v75x'
+export const pointTransport = p => p?.transport || (p?.wireless ? '2.4G' : 'USB')
+export const filterPointsByDevice = (points, deviceId = DEFAULT_DEVICE_ID) =>
+  points.filter(p => (p.device || DEFAULT_DEVICE_ID) === deviceId)
+
 export const isGap = (a, b) => !a || !b || b.t <= a.t ||
-  b.t-a.t > (a.wireless ? 16 : 8)*minute || b.firmware!==a.firmware || a.wireless!==b.wireless
+  b.t-a.t > (a.wireless ? 16 : 8)*minute || b.firmware!==a.firmware ||
+  a.wireless!==b.wireless || pointTransport(a)!==pointTransport(b)
 
 export function chargeSessions(points) {
   const sessions=[]
@@ -53,6 +59,7 @@ export function observedDrop(points) {
 
 export function status(device, points) {
   if(!device) return '未连接'
+  if(device.level == null) return '设备未上报电量'
   if(device.code===2) return '正在充电'
   const low=device.level<=20?'电量偏低 · ':''
   if(device.wireless) return low+'正在使用电池'
@@ -62,7 +69,7 @@ export function status(device, points) {
 }
 
 // Color of the level meter: green while charging, red when nearly empty.
-export const tone=device=>device?.code===2?'charging':device&&device.level<=20?'low':'normal'
+export const tone=device=>device?.code===2?'charging':device&&device.level!=null&&device.level<=20?'low':device&&device.level==null?'none':'normal'
 export const sleepLabel=seconds=>seconds===65535?'从不':seconds%60?seconds+' 秒':seconds/60+' 分钟'
 export const durationLabel=minutes=>minutes>0?minutes+' 分钟':'不足 1 分钟'
 

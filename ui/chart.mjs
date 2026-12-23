@@ -1,5 +1,5 @@
 // Battery level over time: one series, so there is no legend. The crosshair is the hover layer.
-import { isGap } from './model.mjs'
+import { isGap, pointTransport } from './model.mjs'
 
 const minute = 60_000
 const day = 1440 * minute
@@ -41,9 +41,9 @@ export function ticks(start, end, width) {
 
 const views = new WeakMap()
 
-export function batteryChart(figure, points, days) {
+export function batteryChart(figure, points, days, emptyMessage = '暂无数据') {
   if (!views.has(figure)) views.set(figure, create(figure))
-  views.get(figure).draw(points, days)
+  views.get(figure).draw(points, days, emptyMessage)
 }
 
 function create(figure) {
@@ -52,15 +52,16 @@ function create(figure) {
   const tip = figure.querySelector('.tip'), live = figure.querySelector('output')
   // Room for the "100%" labels on the right and the time labels below.
   const edge = { left: 5, right: 42, top: 12, bottom: 28 }
-  let points = [], days = 1, visible = [], from = 0, span = 1, active = -1
+  let points = [], days = 1, emptyLabel = '暂无数据', visible = [], from = 0, span = 1, active = -1
 
   const X = t => edge.left + ((t - from) / span) * (svg.clientWidth - edge.left - edge.right)
   const Y = level => svg.clientHeight - edge.bottom - (level / 100) * (svg.clientHeight - edge.top - edge.bottom)
   const dot = (p, r) => `<circle class="dot" cx="${X(p.t)}" cy="${Y(p.level)}" r="${r}"/>`
 
-  function draw(next, range) {
+  function draw(next, range, emptyMessage = '暂无数据') {
     points = next
     days = range
+    emptyLabel = emptyMessage
     const { width: w, height: h } = svg.getBoundingClientRect()
     if (!w) return
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`)
@@ -99,7 +100,7 @@ function create(figure) {
     }
     // A single sample has no trend to show yet.
     const hint = message => `<text class="empty" x="${w / 2}" y="${(edge.top + y1) / 2}" text-anchor="middle">${message}</text>`
-    if (!visible.length) html = hint('暂无数据')
+    if (!visible.length) html = hint(emptyLabel)
     else if (visible.length === 1) html += hint('等待下次采样')
     plot.innerHTML = html
 
@@ -124,9 +125,10 @@ function create(figure) {
     cursor.setAttribute('x2', x)
     ring.setAttribute('cx', x)
     ring.setAttribute('cy', y)
+    const link = pointTransport(p)
     tip.replaceChildren(
       Object.assign(document.createElement('b'), { textContent: `${p.level}%` }),
-      Object.assign(document.createElement('span'), { textContent: `${stamp(p.t)} · ${p.wireless ? '2.4G' : 'USB'}` })
+      Object.assign(document.createElement('span'), { textContent: `${stamp(p.t)} · ${link}` })
     )
     const bounds = figure.getBoundingClientRect()
     const plotBounds = svg.getBoundingClientRect()
@@ -136,7 +138,7 @@ function create(figure) {
     // Above the sample, or below it when it sits too close to the top of the plot.
     const above = y - tip.offsetHeight - 16
     tip.style.top = `${offsetY + (above < 0 ? y + 16 : above)}px`
-    live.value = `${stamp(p.t)}，电量 ${p.level}%，${p.wireless ? '2.4G 无线' : 'USB 有线'}`
+    live.value = `${stamp(p.t)}，电量 ${p.level}%，${link}`
   }
 
   function nearest(clientX) {
@@ -156,7 +158,7 @@ function create(figure) {
     else return
     e.preventDefault()
   }
-  new ResizeObserver(() => draw(points, days)).observe(figure)
+  new ResizeObserver(() => draw(points, days, emptyLabel)).observe(figure)
 
   return { draw }
 }

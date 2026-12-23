@@ -14,7 +14,7 @@
         "resizable": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 20, "y": 23 },
+        "trafficLightPosition": { "x": 18, "y": 36 },
         "transparent": true,
         "windowEffects": {
           "effects": ["liquidGlassRegular", "sidebar"],

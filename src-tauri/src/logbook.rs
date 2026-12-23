@@ -1,4 +1,4 @@
-use crate::keyboard::Snapshot;
+use crate::keyboard::{DeviceChoice, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -15,34 +15,55 @@ pub struct Point {
     pub code: u8,
     pub wireless: bool,
     pub firmware: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
 }
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
+
 fn dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| e.to_string())
 }
+
 #[derive(Serialize)]
 pub struct Reading {
+    pub devices: Vec<DeviceChoice>,
     pub device: Snapshot,
-    point: Point,
-    saved: bool,
+    pub point: Option<Point>,
+    pub timestamp: u64,
+    pub saved: bool,
 }
-pub fn capture(app: &tauri::AppHandle, device: Snapshot) -> Reading {
-    let point = Point {
-        t: now(),
-        level: device.level,
-        code: device.code,
-        wireless: device.wireless,
-        firmware: device.firmware.clone(),
+
+pub fn capture(app: &tauri::AppHandle, devices: Vec<DeviceChoice>, device: Snapshot) -> Reading {
+    let timestamp = now();
+    let (point, saved) = match device.level {
+        Some(level) => {
+            let point = Point {
+                t: timestamp,
+                level,
+                code: device.code,
+                wireless: device.wireless,
+                firmware: device.firmware.clone(),
+                device: Some(device.id.clone()),
+                transport: Some(device.transport.clone()),
+            };
+            let saved = dir(app).is_ok_and(|where_| append(where_, &point).is_ok());
+            (Some(point), saved)
+        }
+        None => (None, true),
     };
-    let saved = dir(app).is_ok_and(|where_| append(where_, &point).is_ok());
     Reading {
+        devices,
         device,
         point,
+        timestamp,
         saved,
     }
 }
@@ -83,6 +104,7 @@ pub async fn history(app: tauri::AppHandle) -> Result<Vec<Point>, String> {
     .await
     .map_err(|e| e.to_string())?
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,11 +123,14 @@ mod tests {
                 code: 1,
                 wireless: false,
                 firmware: "1.10".to_owned(),
+                device: None,
+                transport: None,
             })
             .unwrap();
             input.push('\n');
         }
         let found = parse(input.as_bytes(), 10_000_000_050).unwrap();
         assert_eq!(found.iter().map(|p| p.level).collect::<Vec<_>>(), [78, 85]);
+        assert!(found[0].device.is_none());
     }
 }

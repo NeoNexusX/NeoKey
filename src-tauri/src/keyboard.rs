@@ -43,6 +43,8 @@ pub struct Capabilities {
     pub win_lock: bool,
     pub swapped: bool,
     pub logo_brightness: bool,
+    pub fn_lock: bool,
+    pub host_switch: bool,
 }
 
 impl Capabilities {
@@ -57,6 +59,8 @@ impl Capabilities {
             win_lock: enabled,
             swapped: enabled,
             logo_brightness: enabled,
+            fn_lock: false,
+            host_switch: false,
         }
     }
 }
@@ -97,6 +101,9 @@ pub struct Snapshot {
     pub nkro: Option<bool>,
     pub swapped: Option<bool>,
     pub logo_brightness: Option<u8>,
+    pub fn_lock: Option<bool>,
+    pub host_channel: Option<u8>,
+    pub host_count: Option<u8>,
     pub detail: Option<String>,
 }
 
@@ -119,6 +126,14 @@ pub enum Change {
     Bluetooth {
         config: BluetoothConfig,
         before: BluetoothConfig,
+    },
+    FnLock {
+        enabled: bool,
+        before: bool,
+    },
+    HostChannel {
+        channel: u8,
+        before: u8,
     },
 }
 
@@ -240,8 +255,8 @@ fn edited(c: &Config, change: &Change) -> Result<Config> {
                 }
             }
         }
-        Change::Bluetooth { .. } => {
-            return Err("该设置仅适用于蓝牙模式。".into());
+        Change::Bluetooth { .. } | Change::FnLock { .. } | Change::HostChannel { .. } => {
+            return Err("该设置不适用于有线/2.4G 模式。".into());
         }
     }
     Ok(next)
@@ -471,6 +486,9 @@ impl Board {
             nkro: Some(c[Setting::Nkro as usize] != 0),
             swapped: Some(c[Setting::Swapped as usize] != 0),
             logo_brightness: Some(c[Setting::LogoBrightness as usize]),
+            fn_lock: None,
+            host_channel: None,
+            host_count: None,
             detail: None,
         })
     }

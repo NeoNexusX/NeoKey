@@ -110,7 +110,7 @@
           <header class="section-head">
             <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/><circle cx="7.5" cy="6" r="1.6" fill="currentColor"/><circle cx="13" cy="10" r="1.6" fill="currentColor"/><circle cx="9.5" cy="14" r="1.6" fill="currentColor"/></svg>
             <h2 id="tuningTitle">蓝牙响应与预设</h2>
-            <span class="badge-pill" id="tuningBadge">macOS 实时调节</span>
+            <span class="badge-pill" id="tuningBadge">实时调节</span>
           </header>
 
           <div class="ranges">
@@ -191,6 +191,14 @@
             <div data-bt-row="link"><dt id="btLinkLabel">连接</dt><dd id="btLink">—</dd></div>
             <div data-bt-row="rate"><dt id="btRateLabel">回报率</dt><dd id="btRate">125 Hz</dd></div>
             <div data-bt-row="nkro"><dt id="btNkroLabel">无冲</dt><dd id="btNkro">—</dd></div>
+            <div data-bt-row="fn_lock">
+              <dt><label for="btFnLock" id="btFnLockLabel">F 键模式</label></dt>
+              <dd><select id="btFnLock" disabled></select></dd>
+            </div>
+            <div data-bt-row="host_channel">
+              <dt><label for="btHostChannel" id="btHostChannelLabel">蓝牙通道</label></dt>
+              <dd><select id="btHostChannel" disabled></select></dd>
+            </div>
             <div data-bt-row="addr"><dt id="btAddrLabel">蓝牙地址</dt><dd id="btAddr">—</dd></div>
             <div data-bt-row="caps_mode">
               <dt><label for="btCapsMode" id="btCapsModeLabel">CapsLock</label></dt>

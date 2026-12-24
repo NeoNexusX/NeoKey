@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chargeSessions,estimate,filterPointsByDevice,observedDrop,pointTransport,status,isGap,runtimeTrend,sleepLabel,durationLabel,tone} from '../ui/model.mjs'
 import {clock,stamp,ticks} from '../ui/chart.mjs'
-import {dicts,getDict,transportText} from '../ui/i18n.mjs'
+import {dicts,getDict,liveTuningBadge,transportText} from '../ui/i18n.mjs'
 const pt=(m,level,wireless=false,code=1)=>({t:m*60000,level,wireless,code,firmware:'1.10'})
 test('wired 01 percent increase is labelled as inferred',()=>{
  const p=[pt(0,86),pt(4,87),pt(6,88)]
@@ -91,11 +91,21 @@ test('multi-device battery points filter cleanly and distinguish 2.4G vs Bluetoo
 
 test('zh and en i18n dictionaries stay key-synchronized',()=>{
  assert.deepEqual(Object.keys(dicts.zh).sort(),Object.keys(dicts.en).sort())
+ assert.deepEqual(Object.keys(dicts.zh.tuningTitle).sort(),Object.keys(dicts.en.tuningTitle).sort())
+ assert.deepEqual(Object.keys(dicts.zh.presets).sort(),Object.keys(dicts.en.presets).sort())
+ assert.deepEqual(Object.keys(dicts.zh.tuningBadge).sort(),Object.keys(dicts.en.tuningBadge).sort())
+ assert.deepEqual(Object.keys(dicts.zh.fnLockOptions).sort(),Object.keys(dicts.en.fnLockOptions).sort())
  assert.deepEqual(Object.keys(dicts.zh.popover).sort(),Object.keys(dicts.en.popover).sort())
  assert.deepEqual(Object.keys(dicts.zh.update).sort(),Object.keys(dicts.en.update).sort())
  assert.equal(dicts.zh.effects.length,dicts.en.effects.length)
  assert.equal(dicts.zh.swatchNames.length,dicts.en.swatchNames.length)
  assert.equal(transportText('en','蓝牙'),'Bluetooth')
  assert.equal(transportText('zh','蓝牙'),'蓝牙')
+ assert.equal(liveTuningBadge('zh',true,false),'macOS 实时调节')
+ assert.equal(liveTuningBadge('zh',false,true),'Windows 实时调节')
+ assert.equal(liveTuningBadge('en',false,true),'Live Windows')
+ assert.equal(liveTuningBadge('en',false,false),'Live Tuning')
+ assert.match(dicts.zh.selectBtWriteTitle(false),/Windows/)
+ assert.match(dicts.zh.selectBtWriteTitle(true),/macOS/)
  assert.equal(getDict('unknown'),dicts.zh)
 })

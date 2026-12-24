@@ -4,7 +4,9 @@ mod bluetooth;
 mod devices;
 mod keyboard;
 mod logbook;
+mod logitech;
 mod updater;
+mod win_bt;
 
 use keyboard::{DeviceChoice, Request};
 use std::{
@@ -135,6 +137,7 @@ fn monitor(app: AppHandle, jobs: mpsc::Receiver<Work>) {
                 (active_id.clone(), None, false, None, bg)
             }
             Ok(Work::Exit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                bluetooth::shutdown();
                 app.exit(0);
                 return;
             }
@@ -374,6 +377,7 @@ fn hide_popover(window: tauri::WebviewWindow) {
 fn exit_app(jobs: tauri::State<'_, mpsc::Sender<Work>>, app: AppHandle) {
     // Let any in-flight configuration write finish before exiting.
     if jobs.send(Work::Exit).is_err() {
+        bluetooth::shutdown();
         app.exit(0);
     }
 }
@@ -652,6 +656,7 @@ fn main() {
             open_panel(app, false)
         }))
         .setup(|app| {
+            bluetooth::init_storage(app.path().app_local_data_dir().ok());
             let (jobs, receiver) = mpsc::channel();
             app.manage(jobs);
             app.manage(LatestReading(Mutex::new(None)));
@@ -741,10 +746,13 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("NeoKey 启动失败")
-        .run(|_app, _event| {
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                bluetooth::shutdown();
+            }
             // Finder may reopen the running app without starting a second process.
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
+            if let tauri::RunEvent::Reopen { .. } = event {
                 open_panel(_app, false);
             }
         });

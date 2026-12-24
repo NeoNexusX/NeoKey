@@ -51,8 +51,9 @@ pub fn pick_target_id(
 pub fn discover_all(
     force_refresh: bool,
 ) -> (Option<DeviceChoice>, Vec<BluetoothDevice>, Vec<DeviceChoice>) {
-    let hid_atk = HidApi::new().ok().and_then(|api| Board::probe_choice_with(&api));
-    let bt_devices = bluetooth::discover(force_refresh, false);
+    let api = HidApi::new().ok();
+    let hid_atk = api.as_ref().and_then(Board::probe_choice_with);
+    let bt_devices = bluetooth::discover_with_api(api.as_ref(), force_refresh, false);
     let bt_choices: Vec<DeviceChoice> = bt_devices.iter().map(BluetoothDevice::choice).collect();
     let choices = merge_choices(hid_atk.as_ref(), &bt_choices);
     (hid_atk, bt_devices, choices)
@@ -67,10 +68,12 @@ pub fn inspect_device(
     let api = HidApi::new().ok();
     let hid_atk = api.as_ref().and_then(Board::probe_choice_with);
 
-    // Fast path for silent background USB/2.4G polls: skip spawning Bluetooth subprocesses entirely.
+    // Fast path for silent background USB/2.4G polls on macOS: skip spawning Bluetooth subprocesses
+    // once an initial discovery has already populated the cache.
     if background
         && request.is_none()
         && hid_atk.is_some()
+        && bluetooth::has_cached_discovery()
         && target_id.is_none_or(|id| id == DEFAULT_DEVICE_ID)
     {
         if let Some(ref api) = api {
@@ -81,7 +84,7 @@ pub fn inspect_device(
         }
     }
 
-    let bt_devices = bluetooth::discover(force_refresh, background);
+    let bt_devices = bluetooth::discover_with_api(api.as_ref(), force_refresh, background);
     let bt_choices: Vec<DeviceChoice> = bt_devices.iter().map(BluetoothDevice::choice).collect();
     let choices = merge_choices(hid_atk.as_ref(), &bt_choices);
     let chosen_id = pick_target_id(&choices, target_id, request.is_some())?;
@@ -143,5 +146,21 @@ mod tests {
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].id, DEFAULT_DEVICE_ID);
         assert!(!merged[0].connected);
+    }
+
+    #[test]
+    #[ignore = "inspects live connected keyboards on this machine; strictly read-only"]
+    fn probe_discovered_devices() {
+        let (hid_atk, managed, choices) = discover_all(true);
+        println!("HID ATK: {hid_atk:?}");
+        for dev in &managed {
+            println!(
+                "Managed: id={} name={} profile={} transport={} detail={} fw={} vid={:04X} pid={:04X} mac={:?} level={:?} fn_lock={:?} host={:?}/{:?}",
+                dev.id, dev.name, dev.profile, dev.transport, dev.transport_detail,
+                dev.firmware, dev.vid, dev.pid, dev.address, dev.level, dev.fn_lock,
+                dev.host_channel, dev.host_count
+            );
+        }
+        println!("Choices: {choices:?}");
     }
 }

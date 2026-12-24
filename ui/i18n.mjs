@@ -42,10 +42,14 @@ export const dicts = {
     tuningTitle: {
       'v75x-bt': '蓝牙响应与预设',
       'filco-minila': '60% 手感与预设',
+      'logi-k380': 'K380 手感与预设',
+      'ms-designer-compact': 'Designer 紧凑预设',
       'generic-bt': '按键手感与预设'
     },
     tuningBadge: {
-      live: 'macOS 实时调节',
+      live: '实时调节',
+      liveMac: 'macOS 实时调节',
+      liveWin: 'Windows 实时调节',
       readonly: '只读状态'
     },
     btRepeat: '重复速度',
@@ -53,7 +57,7 @@ export const dicts = {
     btRepeatHint: '按住按键时连续输入的间隔（越小越快）',
     btDelayHint: '按住按键到开始连发前的等待时间',
     btReset: '恢复默认',
-    btResetTitle: '恢复此蓝牙键盘的默认键位与重复速率',
+    btResetTitle: '恢复此键盘的默认键位与重复速率',
     presets: {
       gaming: { label: '游戏极速', title: '25ms 极速连发 + 225ms 短延迟 + Win 锁开启 + Caps 零延迟' },
       coding: { label: '编程顺手', title: '33ms 快速连发 + macOS 键位 + CapsLock→Control + Caps 零延迟' },
@@ -61,17 +65,19 @@ export const dicts = {
       hhkb: { label: 'HHKB 编程', title: 'macOS 键位 + CapsLock→Control + 退格↔\\ + 33ms 快速连发' },
       vim: { label: 'Vim 极客', title: 'macOS 键位 + CapsLock→Escape + Esc↔~ + 33ms 快速连发' },
       classic60: { label: '经典 60%', title: 'macOS 键位 + Esc↔~ + 50ms 舒适连发' },
+      office: { label: '高效办公', title: '50ms 舒适连发 + 350ms 延迟 + 75ms Caps 防误触' },
+      compactVim: { label: '紧凑极客', title: 'macOS 键位 + CapsLock→Escape + Esc↔~ + 33ms 快速连发' },
       fast: { label: '极速输入', title: '33ms 快速连发 + 225ms 短延迟 + Caps 零延迟' }
     },
     presetApplied: name => `已应用预设：${name}`,
-    btResetDone: '已恢复蓝牙键盘默认设置',
+    btResetDone: '已恢复默认键位与重复速率',
 
     // Keyboard card
     keyboard: '键盘',
     systemMode: '系统模式',
     modeNote: '切换后立即生效，影响 Win/Command、Alt/Option 键位。',
     modeTitle: (mac, bt) => bt
-      ? `切换到 ${mac ? 'macOS（互换 Option/Command）' : 'Windows（标准键位）'}，仅作用于当前蓝牙键盘`
+      ? `切换到 ${mac ? 'macOS（互换 Option/Command）' : 'Windows（标准键位）'}，实时生效`
       : `切换到 ${mac ? 'macOS' : 'Windows'} 模式，立即生效`,
     firmware: '固件',
     link: '连接',
@@ -90,6 +96,14 @@ export const dicts = {
     escTildeTitle: '互换 Esc 与 ~/` 键（60% 布局常用）',
     bsBackslash: '退格 ↔ \\',
     bsBackslashTitle: '互换 Backspace 与 \\ 键（HHKB 风格）',
+    fnLock: 'F 键模式',
+    fnLockTitle: '通过罗技 HID++ 2.0 硬件切换 F1–F12 为标准功能键或多媒体快捷键',
+    fnLockOptions: { 1: 'F1–F12 标准', 0: '多媒体优先' },
+    fnLockApplied: on => (on ? '已设为 F1–F12 标准功能键' : '已设为多媒体快捷键优先'),
+    hostChannel: '蓝牙通道',
+    hostChannelTitle: '通过罗技 Easy-Switch 查看或切换蓝牙主机通道（切换后键盘将连至目标主机）',
+    hostChannelLabel: n => `通道 ${n}`,
+    hostChannelSwitched: n => `已发送切换指令：蓝牙通道 ${n}`,
 
     on: '开',
     off: '关',
@@ -101,7 +115,9 @@ export const dicts = {
     sleepSec: s => `${s} 秒`,
     sleepMin: m => `${m} 分钟`,
     selectWriteTitle: '选择后立即写入键盘',
-    selectBtWriteTitle: '通过 macOS 单设备键位映射实时生效（仅作用于当前键盘）',
+    selectBtWriteTitle: macOS => macOS
+      ? '通过 macOS 单设备键位映射实时生效（仅作用于当前键盘）'
+      : '通过 Windows 实时键位映射立即生效',
     selectReadOnlyTitle: '当前连接方式下为只读状态',
     selectUnsupportedTitle: '当前设备或连接方式不支持此项',
 
@@ -125,7 +141,11 @@ export const dicts = {
     waitingNextSample: '等待下次采样',
     batteryUnreported: '设备未上报电量',
     filcoBatteryUnreported: '2×AA 供电 · 设备未上报电量',
+    filcoUsbUnreported: 'USB 供电 · 设备未上报电量',
     filcoChartEmpty: 'Filco MINILA-R 使用 2 节 AA 电池，未通过蓝牙上报电量',
+    filcoUsbChartEmpty: 'Filco MINILA-R 当前为 USB 有线供电，无需电池',
+    k380BatteryUnreported: '2×AAA · 按键唤醒后读取电量',
+    k380ChartEmpty: 'Logitech K380 通过 HID++ 采集电量，请按键唤醒后点击刷新',
     genericChartEmpty: '此设备未上报电量',
     remainingHours: h => `约剩 ${h} 小时`,
     fullHours: h => `约 ${h} 小时`,
@@ -170,12 +190,16 @@ export const dicts = {
       rate: '回报率',
       rateSet: hz => `回报率 ${hz} Hz`,
       rateBtBadge: hz => `${hz} Hz · 蓝牙固定`,
+      rateFixedBadge: (hz, link) => `${hz} Hz · ${link}`,
       brightness: '亮度',
       repeat: '重复速度',
       batteryTrend: range => `电量曲线 · ${range}`,
       waitingTrend: '等待更多采样点',
       filcoTrendEmpty: '2×AA 电池供电 · 未上报电量',
+      filcoUsbTrendEmpty: 'USB 有线供电 · 无需电池',
       capsCtrl: 'Caps→Ctrl',
+      fnLockPill: 'F1–F12',
+      fnLockToggled: on => (on ? 'F1–F12 标准键' : '多媒体优先'),
       offlineTitle: '未检测到键盘',
       offlineSub: '请连接 USB、2.4G 或蓝牙键盘',
       retry: '重新检测',
@@ -261,10 +285,14 @@ export const dicts = {
     tuningTitle: {
       'v75x-bt': 'BT Response & Presets',
       'filco-minila': '60% Feel & Presets',
+      'logi-k380': 'K380 Feel & Presets',
+      'ms-designer-compact': 'Compact Feel & Presets',
       'generic-bt': 'Key Feel & Presets'
     },
     tuningBadge: {
-      live: 'Live macOS',
+      live: 'Live Tuning',
+      liveMac: 'Live macOS',
+      liveWin: 'Live Windows',
       readonly: 'Read-only'
     },
     btRepeat: 'Repeat',
@@ -272,7 +300,7 @@ export const dicts = {
     btRepeatHint: 'Interval between repeated keystrokes while held (lower = faster)',
     btDelayHint: 'Wait time before key repeat starts while held',
     btReset: 'Defaults',
-    btResetTitle: 'Restore default macOS keymap and repeat rate for this keyboard',
+    btResetTitle: 'Restore default keymap and repeat rate for this keyboard',
     presets: {
       gaming: { label: 'Gaming', title: '25ms Turbo repeat + 225ms delay + Win Lock On + 0ms Caps' },
       coding: { label: 'Coding', title: '33ms Fast repeat + macOS layout + Caps→Control + 0ms Caps' },
@@ -280,17 +308,19 @@ export const dicts = {
       hhkb: { label: 'HHKB', title: 'macOS layout + Caps→Control + BS↔\\ + 33ms Fast repeat' },
       vim: { label: 'Vim', title: 'macOS layout + Caps→Escape + Esc↔~ + 33ms Fast repeat' },
       classic60: { label: 'Classic 60%', title: 'macOS layout + Esc↔~ + 50ms repeat' },
+      office: { label: 'Office', title: '50ms repeat + 350ms delay + 75ms Caps delay' },
+      compactVim: { label: 'Compact Vim', title: 'macOS layout + Caps→Escape + Esc↔~ + 33ms Fast repeat' },
       fast: { label: 'Fast', title: '33ms Fast repeat + 225ms delay + 0ms Caps' }
     },
     presetApplied: name => `Preset applied: ${name}`,
-    btResetDone: 'Bluetooth defaults restored',
+    btResetDone: 'Keyboard defaults restored',
 
     // Keyboard card
     keyboard: 'Keyboard',
     systemMode: 'System mode',
     modeNote: 'Applies immediately, affecting Win/Command and Alt/Option keys.',
     modeTitle: (mac, bt) => bt
-      ? `Switch to ${mac ? 'macOS (Swap Option/Command)' : 'Windows (Standard)'} for this Bluetooth keyboard only`
+      ? `Switch to ${mac ? 'macOS (Swap Option/Command)' : 'Windows (Standard)'} live mapping`
       : `Switch to ${mac ? 'macOS' : 'Windows'} mode immediately`,
     firmware: 'Firmware',
     link: 'Link',
@@ -309,6 +339,14 @@ export const dicts = {
     escTildeTitle: 'Swap Escape and Grave/Tilde (popular on 60% layouts)',
     bsBackslash: 'BS ↔ \\',
     bsBackslashTitle: 'Swap Backspace and Backslash (HHKB style)',
+    fnLock: 'F-Key Mode',
+    fnLockTitle: 'Hardware toggle between standard F1–F12 and media keys (Logitech HID++ 2.0)',
+    fnLockOptions: { 1: 'Standard F1–F12', 0: 'Media Keys' },
+    fnLockApplied: on => (on ? 'Standard F1–F12 enabled' : 'Media keys mode enabled'),
+    hostChannel: 'Easy-Switch',
+    hostChannelTitle: 'View or switch Logitech Easy-Switch Bluetooth host channel',
+    hostChannelLabel: n => `Host ${n}`,
+    hostChannelSwitched: n => `Switching to Bluetooth Host ${n}`,
 
     on: 'On',
     off: 'Off',
@@ -320,7 +358,9 @@ export const dicts = {
     sleepSec: s => `${s} s`,
     sleepMin: m => `${m} min`,
     selectWriteTitle: 'Writes to keyboard immediately',
-    selectBtWriteTitle: 'Applies immediately via macOS per-device HID mapping',
+    selectBtWriteTitle: macOS => macOS
+      ? 'Applies immediately via macOS per-device HID mapping'
+      : 'Applies immediately via Windows live key mapping',
     selectReadOnlyTitle: 'Read-only in current connection mode',
     selectUnsupportedTitle: 'Not supported on this device or connection',
 
@@ -344,7 +384,11 @@ export const dicts = {
     waitingNextSample: 'Waiting for next sample',
     batteryUnreported: 'Battery not reported',
     filcoBatteryUnreported: '2×AA · Not reported',
+    filcoUsbUnreported: 'USB powered · No battery',
     filcoChartEmpty: 'Filco MINILA-R uses 2×AA batteries and does not report battery over Bluetooth',
+    filcoUsbChartEmpty: 'Filco MINILA-R is connected via USB and powered directly by cable',
+    k380BatteryUnreported: '2×AAA · Wake to read battery',
+    k380ChartEmpty: 'Logitech K380 reports battery over HID++; press a key to wake and refresh',
     genericChartEmpty: 'This device does not report battery level',
     remainingHours: h => `~${h}h left`,
     fullHours: h => `~${h}h`,
@@ -389,12 +433,16 @@ export const dicts = {
       rate: 'Polling',
       rateSet: hz => `Polling ${hz} Hz`,
       rateBtBadge: hz => `${hz} Hz · BT`,
+      rateFixedBadge: (hz, link) => `${hz} Hz · ${link}`,
       brightness: 'Brightness',
       repeat: 'Key Repeat',
       batteryTrend: range => `Battery · ${range}`,
       waitingTrend: 'Waiting for samples',
       filcoTrendEmpty: '2×AA powered · Not reported',
+      filcoUsbTrendEmpty: 'USB powered · No battery',
       capsCtrl: 'Caps→Ctrl',
+      fnLockPill: 'F1–F12',
+      fnLockToggled: on => (on ? 'Standard F1–F12' : 'Media keys'),
       offlineTitle: 'No keyboard detected',
       offlineSub: 'Connect via USB, 2.4G, or Bluetooth',
       retry: 'Retry',
@@ -441,3 +489,7 @@ export const dicts = {
 
 export const getDict = lang => dicts[lang === 'en' ? 'en' : 'zh']
 export const transportText = (lang, raw) => getDict(lang).transport[raw] || raw
+export const liveTuningBadge = (lang, isMacOS, isWindows) => {
+  const b = getDict(lang).tuningBadge
+  return isMacOS ? b.liveMac : isWindows ? b.liveWin : b.live
+}

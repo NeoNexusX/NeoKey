@@ -1,5 +1,5 @@
 import { batteryChart, clock, stamp } from './chart.mjs'
-import { getDict, transportText } from './i18n.mjs'
+import { getDict, liveTuningBadge, transportText } from './i18n.mjs'
 import {
   DEFAULT_DEVICE_ID, chargeSessions, estimate,
   filterPointsByDevice, hasColor, hasSpeed, runtimeTrend, tone
@@ -38,6 +38,16 @@ const PROFILE_PRESETS = {
     { key: 'vim', cfg: { mac: true, win_lock: false, swapped: false, caps_mode: 2, esc_tilde: true, bs_backslash: false, key_repeat_ms: 33, initial_repeat_ms: 225, caps_delay_ms: 0 } },
     { key: 'classic60', cfg: { mac: true, win_lock: false, swapped: false, caps_mode: 0, esc_tilde: true, bs_backslash: false, key_repeat_ms: 50, initial_repeat_ms: 350, caps_delay_ms: 0 } }
   ],
+  'logi-k380': [
+    { key: 'coding', cfg: { mac: true, win_lock: false, swapped: false, caps_mode: 1, esc_tilde: false, bs_backslash: false, key_repeat_ms: 33, initial_repeat_ms: 225, caps_delay_ms: 0 } },
+    { key: 'office', cfg: { mac: false, win_lock: false, swapped: false, caps_mode: 0, esc_tilde: false, bs_backslash: false, key_repeat_ms: 50, initial_repeat_ms: 350, caps_delay_ms: 75 } },
+    { key: 'vim', cfg: { mac: true, win_lock: false, swapped: false, caps_mode: 2, esc_tilde: true, bs_backslash: false, key_repeat_ms: 33, initial_repeat_ms: 225, caps_delay_ms: 0 } }
+  ],
+  'ms-designer-compact': [
+    { key: 'office', cfg: { mac: false, win_lock: false, swapped: false, caps_mode: 0, esc_tilde: false, bs_backslash: false, key_repeat_ms: 50, initial_repeat_ms: 350, caps_delay_ms: 75 } },
+    { key: 'coding', cfg: { mac: true, win_lock: false, swapped: false, caps_mode: 1, esc_tilde: false, bs_backslash: false, key_repeat_ms: 33, initial_repeat_ms: 225, caps_delay_ms: 0 } },
+    { key: 'compactVim', cfg: { mac: true, win_lock: false, swapped: false, caps_mode: 2, esc_tilde: true, bs_backslash: false, key_repeat_ms: 33, initial_repeat_ms: 225, caps_delay_ms: 0 } }
+  ],
   'generic-bt': [
     { key: 'fast', cfg: { mac: false, win_lock: false, swapped: false, caps_mode: 0, esc_tilde: false, bs_backslash: false, key_repeat_ms: 33, initial_repeat_ms: 225, caps_delay_ms: 0 } },
     { key: 'coding', cfg: { mac: true, win_lock: false, swapped: false, caps_mode: 1, esc_tilde: false, bs_backslash: false, key_repeat_ms: 33, initial_repeat_ms: 225, caps_delay_ms: 0 } }
@@ -48,6 +58,8 @@ const PROFILE_PRESETS = {
 const PROFILE_BT_ROWS = {
   'v75x-bt': ['firmware', 'rate', 'nkro', 'addr', 'caps_mode', 'caps_delay', 'win_lock', 'swapped'],
   'filco-minila': ['firmware', 'link', 'caps_mode', 'caps_delay', 'esc_tilde', 'bs_backslash', 'swapped', 'win_lock'],
+  'logi-k380': ['firmware', 'fn_lock', 'host_channel', 'addr', 'caps_mode', 'caps_delay', 'win_lock', 'swapped'],
+  'ms-designer-compact': ['firmware', 'addr', 'caps_mode', 'caps_delay', 'esc_tilde', 'bs_backslash', 'win_lock', 'swapped'],
   'generic-bt': ['firmware', 'addr', 'caps_mode', 'caps_delay', 'esc_tilde', 'bs_backslash', 'swapped', 'win_lock']
 }
 
@@ -71,10 +83,12 @@ const state = {
 }
 let toastTimer, historyWarning = false, historyLoadedAt = 0
 
+const isMacOS = /Macintosh/.test(navigator.userAgent)
+const isWindows = /Windows NT/.test(navigator.userAgent)
 const T = () => getDict(state.lang)
 const activeId = () => state.device?.id || state.selectedId || DEFAULT_DEVICE_ID
 const activePoints = () => filterPointsByDevice(state.allPoints, activeId())
-const isBluetoothView = () => !!state.device && state.device.transport === '蓝牙'
+const isBluetoothView = () => !!state.device && (state.device.transport === '蓝牙' || state.device.profile !== 'v75x-hid')
 const caps = () => state.device?.capabilities || {}
 const dirty = () => !!state.device?.light && !!state.draft && !same(state.device.light, state.draft)
 const canWrite = key => !!caps()[key] && !state.busy
@@ -205,6 +219,10 @@ function applyLocaleChrome() {
   $('btLinkLabel').textContent = t.link
   $('btRateLabel').textContent = t.rate
   $('btNkroLabel').textContent = t.nkro
+  $('btFnLockLabel').textContent = t.fnLock
+  $('btFnLockLabel').title = t.fnLockTitle
+  $('btHostChannelLabel').textContent = t.hostChannel
+  $('btHostChannelLabel').title = t.hostChannelTitle
   $('btAddrLabel').textContent = t.btAddr
   $('btCapsModeLabel').textContent = t.capsMode
   $('btCapsDelayLabel').textContent = t.capsDelay
@@ -218,6 +236,7 @@ function applyLocaleChrome() {
 
   for (const [id, options] of Object.entries(hwKeyboardOptions())) populateSelect($(id), options, true)
   for (const [id, options] of Object.entries(btSelectOptions())) populateSelect($(id), options, false)
+  populateSelect($('btFnLock'), [[1, t.fnLockOptions[1]], [0, t.fnLockOptions[0]]], true)
 
   // Battery & charging labels
   $('batteryTitle').textContent = t.battery
@@ -342,7 +361,7 @@ function renderBluetoothTuning() {
   card.dataset.profile = profile
   $('tuningTitle').textContent = t.tuningTitle[profile] || t.tuningTitle['generic-bt']
   const badge = $('tuningBadge')
-  badge.textContent = d.writable ? t.tuningBadge.live : t.tuningBadge.readonly
+  badge.textContent = d.writable ? liveTuningBadge(state.lang, isMacOS, isWindows) : t.tuningBadge.readonly
   badge.dataset.readonly = String(!d.writable)
 
   const bt = state.btDraft || d.bt || BT_DEFAULT
@@ -430,12 +449,35 @@ function renderKeyboard(pending) {
 
   $('btFirmware').textContent = d.firmware || '—'
   $('btFirmware').title = d.detail || d.firmware || ''
-  $('btLink').textContent = d.rate ? `BT · ${d.rate} Hz` : 'BT'
+  const linkPrefix = d.transport === '蓝牙' ? 'BT' : transportText(state.lang, d.transport || 'USB')
+  $('btLink').textContent = d.rate ? `${linkPrefix} · ${d.rate} Hz` : linkPrefix
   $('btLink').title = d.detail || ''
   $('btRate').textContent = d.rate ? `${d.rate} Hz` : '—'
   $('btNkro').textContent = d.nkro == null ? '—' : d.nkro ? t.nkroFull : t.nkroSix
   $('btAddr').textContent = shortAddr(d.detail)
   $('btAddr').title = d.detail || ''
+
+  // Hardware Logitech HID++ 2.0 rows (Fn-Lock & Easy-Switch host channel)
+  const fnSelect = $('btFnLock')
+  const hasFn = d.fn_lock != null
+  fnSelect.options[0].hidden = hasFn
+  fnSelect.value = hasFn ? String(Number(Boolean(d.fn_lock))) : ''
+  fnSelect.disabled = !canWrite('fn_lock') || !hasFn
+  fnSelect.title = hasFn ? t.fnLockTitle : t.selectReadOnlyTitle
+
+  const hostSelect = $('btHostChannel')
+  const hostCount = d.host_count || 3
+  const hostSig = `${state.lang}:${hostCount}`
+  if (hostSelect.dataset.sig !== hostSig) {
+    hostSelect.dataset.sig = hostSig
+    const hostOpts = Array.from({ length: hostCount }, (_, i) => [i + 1, t.hostChannelLabel(i + 1)])
+    populateSelect(hostSelect, hostOpts, true)
+  }
+  const hasHost = d.host_channel != null
+  hostSelect.options[0].hidden = hasHost
+  hostSelect.value = hasHost ? String(d.host_channel) : ''
+  hostSelect.disabled = !canWrite('host_switch') || !hasHost
+  hostSelect.title = hasHost ? t.hostChannelTitle : t.selectReadOnlyTitle
 
   const bt = d.bt
   const enabled = !!bt && d.writable && !state.busy
@@ -455,7 +497,7 @@ function renderKeyboard(pending) {
     }
     select.value = str
     select.disabled = !enabled
-    select.title = enabled ? t.selectBtWriteTitle : t.selectReadOnlyTitle
+    select.title = enabled ? t.selectBtWriteTitle(isMacOS) : t.selectReadOnlyTitle
   }
 }
 
@@ -487,7 +529,11 @@ function renderBattery() {
   $('powerState').textContent = !d
     ? ''
     : !hasLevel
-      ? (d.profile === 'filco-minila' ? t.filcoBatteryUnreported : t.batteryUnreported)
+      ? (d.profile === 'filco-minila'
+        ? (d.wireless ? t.filcoBatteryUnreported : t.filcoUsbUnreported)
+        : d.profile === 'logi-k380'
+          ? t.k380BatteryUnreported
+          : t.batteryUnreported)
       : left
         ? t.remainingHours(left.toFixed(1))
         : d.code === 2
@@ -501,7 +547,11 @@ function renderBattery() {
   renderSessions(points)
 
   const emptyText = d && !hasLevel && !points.length
-    ? (d.profile === 'filco-minila' ? t.filcoChartEmpty : t.genericChartEmpty)
+    ? (d.profile === 'filco-minila'
+      ? (d.wireless ? t.filcoChartEmpty : t.filcoUsbChartEmpty)
+      : d.profile === 'logi-k380'
+        ? t.k380ChartEmpty
+        : t.genericChartEmpty)
     : t.noData
   batteryChart($('chart'), points, state.range, {
     emptyText,
@@ -797,6 +847,8 @@ async function sync(change = null, manual = false, targetId = state.selectedId, 
     if (customToast) toast(customToast)
     else if (change?.kind === 'mode') toast(t.switchedMode(reading.device.mac))
     else if (change?.kind === 'light') toast(t.lightApplied)
+    else if (change?.kind === 'fnlock') toast(t.fnLockApplied(reading.device.fn_lock))
+    else if (change?.kind === 'hostchannel') toast(t.hostChannelSwitched(reading.device.host_channel))
     else if (change?.kind === 'setting' || change?.kind === 'bluetooth') toast(t.settingUpdated)
     else if (manual) toast(t.refreshedDevice(reading.device.name))
   } catch (error) {
@@ -922,6 +974,23 @@ function buildControls() {
     $(id).onchange = e => {
       if (!state.device?.bt || state.busy) return
       commitBluetooth({ ...state.device.bt, ...patch(e.target.value) })
+    }
+  }
+
+  $('btFnLock').onchange = e => {
+    const d = state.device
+    if (!d || !canWrite('fn_lock') || d.fn_lock == null || e.target.value === '') return
+    const enabled = Number(e.target.value) !== 0
+    if (enabled !== Boolean(d.fn_lock)) {
+      sync({ kind: 'fnlock', enabled, before: Boolean(d.fn_lock) })
+    }
+  }
+  $('btHostChannel').onchange = e => {
+    const d = state.device
+    if (!d || !canWrite('host_switch') || d.host_channel == null || e.target.value === '') return
+    const channel = Number(e.target.value)
+    if (channel !== Number(d.host_channel)) {
+      sync({ kind: 'hostchannel', channel, before: Number(d.host_channel) })
     }
   }
 

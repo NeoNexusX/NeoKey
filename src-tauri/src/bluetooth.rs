@@ -1,18 +1,35 @@
-//! Bluetooth keyboard discovery, live battery telemetry, and macOS per-device
-//! `hidutil` controls (key remapping, key repeat speed, initial delay, CapsLock delay)
-//! for ATK V75X (BLE), Filco MINILA-R, and other macOS Bluetooth keyboards.
+//! Cross-platform Bluetooth & managed-HID keyboard discovery, live battery telemetry,
+//! and real-time per-device tuning / key remapping (macOS `hidutil` and Windows native
+//! `WH_KEYBOARD_LL` + `FilterKeys`) for ATK V75X (BLE), Filco MINILA-R (Bluetooth & USB),
+//! and other Bluetooth keyboards.
 use crate::keyboard::{
     BluetoothConfig, Capabilities, Change, DeviceChoice, Request, Setting, Snapshot,
 };
+use crate::logitech;
+use hidapi::{BusType, HidApi};
 #[cfg(any(target_os = "macos", test))]
 use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 #[cfg(target_os = "macos")]
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    fs,
     process::Command,
-    sync::Mutex,
     time::{Duration, Instant},
+};
+
+pub const DEFAULT_BT_CONFIG: BluetoothConfig = BluetoothConfig {
+    mac: false,
+    win_lock: false,
+    swapped: false,
+    caps_mode: 0,
+    esc_tilde: false,
+    bs_backslash: false,
+    key_repeat_ms: 83,
+    initial_repeat_ms: 500,
+    caps_delay_ms: 0,
 };
 
 #[derive(Debug, Clone)]
@@ -25,11 +42,16 @@ pub struct BluetoothDevice {
     pub pid: u16,
     pub address: Option<String>,
     pub firmware: String,
+    pub transport: String,
+    pub wireless: bool,
     pub transport_detail: String,
     pub nkro: Option<bool>,
     pub rate: Option<u16>,
     pub level: Option<u8>,
     pub charging: bool,
+    pub fn_lock: Option<bool>,
+    pub host_channel: Option<u8>,
+    pub host_count: Option<u8>,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -76,7 +98,6 @@ const BT_CACHE_FG_TTL_SECS: u64 = 60;
 #[cfg(target_os = "macos")]
 const BT_CACHE_BG_TTL_SECS: u64 = 600;
 
-#[cfg(any(target_os = "macos", test))]
 pub fn is_atk_v75x_name(name: &str) -> bool {
     let normalized = name.to_ascii_lowercase().replace([' ', '-', '_'], "");
     ["v75x", "vxe75", "atkv75", "vgnvxe"]
@@ -84,13 +105,30 @@ pub fn is_atk_v75x_name(name: &str) -> bool {
         .any(|needle| normalized.contains(needle))
 }
 
-#[cfg(any(target_os = "macos", test))]
 pub fn is_filco_minila(vid: u16, pid: u16, name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    (vid == 0x0a5c && pid == 0x8502) || lower.contains("minila") || lower.contains("filco")
+    is_filco_minila_meta(vid, pid, name, "")
 }
 
-#[cfg(any(target_os = "macos", test))]
+pub fn is_filco_minila_meta(vid: u16, pid: u16, name: &str, manufacturer: &str) -> bool {
+    let lower_name = name.to_ascii_lowercase();
+    let lower_mfr = manufacturer.to_ascii_lowercase();
+    (vid == 0x0a5c && pid == 0x8502)
+        || lower_name.contains("minila")
+        || lower_name.contains("filco")
+        || lower_mfr.contains("diatec")
+        || lower_mfr.contains("filco")
+}
+
+pub fn is_logi_k380(vid: u16, pid: u16, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    (vid == logitech::LOGI_VID && pid == logitech::K380_PID) || lower.contains("k380")
+}
+
+pub fn is_ms_designer_compact(vid: u16, pid: u16, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    (vid == 0x045e && pid == 0x0832) || lower.contains("designer compact")
+}
+
 pub fn canonical_device(vid: u16, pid: u16, raw_name: &str) -> (String, String, String) {
     let trimmed = raw_name.trim();
     if is_atk_v75x_name(trimmed) || (vid == 0x245a && pid == 0x8276) {
@@ -101,6 +139,20 @@ pub fn canonical_device(vid: u16, pid: u16, raw_name: &str) -> (String, String, 
             "filco-minila-r".into(),
             "Filco MINILA-R".into(),
             "filco-minila".into(),
+        );
+    }
+    if is_logi_k380(vid, pid, trimmed) {
+        return (
+            "logi-k380".into(),
+            "Logitech K380".into(),
+            "logi-k380".into(),
+        );
+    }
+    if is_ms_designer_compact(vid, pid, trimmed) {
+        return (
+            "ms-designer-compact".into(),
+            "Microsoft Designer Compact".into(),
+            "ms-designer-compact".into(),
         );
     }
     let slug: String = trimmed
@@ -122,7 +174,6 @@ pub fn canonical_device(vid: u16, pid: u16, raw_name: &str) -> (String, String, 
     (id, name, "generic-bt".into())
 }
 
-#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyMapState {
     pub mac: bool,
@@ -307,6 +358,21 @@ fn parse_hex_u16(raw: Option<&str>) -> Option<u16> {
 }
 
 #[cfg(any(target_os = "macos", test))]
+fn parse_sp_battery(info: &Value) -> Option<u8> {
+    for key in ["device_batteryLevelMain", "device_batteryLevelCombined"] {
+        if let Some(raw) = info.get(key).and_then(Value::as_str) {
+            let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+            if let Ok(level) = digits.parse::<u8>() {
+                if level <= 100 {
+                    return Some(level);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "macos", test))]
 pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<BluetoothDevice> {
     let Ok(root) = serde_json::from_str::<Value>(json_str) else {
         return Vec::new();
@@ -336,6 +402,8 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
                 if !minor.eq_ignore_ascii_case("keyboard")
                     && !is_atk_v75x_name(product_name)
                     && !is_filco_minila(vid, pid, product_name)
+                    && !is_logi_k380(vid, pid, product_name)
+                    && !is_ms_designer_compact(vid, pid, product_name)
                 {
                     continue;
                 }
@@ -349,7 +417,7 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
                     .get("device_services")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let is_ble = services.contains("BLE");
+                let is_ble = services.contains("BLE") || id == "ms-designer-compact";
                 let transport_detail = if is_ble { "BLE" } else { "BT ACL" }.to_owned();
 
                 let raw_fw = info
@@ -371,12 +439,12 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
 
                 let nkro = match id.as_str() {
                     "atk-v75x" => Some(true),
-                    "filco-minila-r" => Some(false),
+                    "filco-minila-r" | "logi-k380" | "ms-designer-compact" => Some(false),
                     _ => None,
                 };
                 let (level, charging) = parse_pmset_battery(pmset_output, product_name)
                     .map(|(lvl, chg)| (Some(lvl), chg))
-                    .unwrap_or((None, false));
+                    .unwrap_or_else(|| (parse_sp_battery(info), false));
 
                 devices.push(BluetoothDevice {
                     id,
@@ -387,11 +455,16 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
                     pid,
                     address,
                     firmware,
+                    transport: "蓝牙".into(),
+                    wireless: true,
                     transport_detail,
                     nkro,
                     rate: Some(125),
                     level,
                     charging,
+                    fn_lock: None,
+                    host_channel: None,
+                    host_count: None,
                 });
             }
         }
@@ -423,27 +496,249 @@ static BT_META_CACHE: Mutex<Option<BtMetaCache>> = Mutex::new(None);
 
 #[cfg(target_os = "macos")]
 static BT_CONFIG_CACHE: Mutex<Option<HashMap<(u16, u16), BluetoothConfig>>> = Mutex::new(None);
-
-/// Returns last discovered Bluetooth choices without spawning any macOS subprocess.
 #[cfg(target_os = "macos")]
-pub fn cached_choices() -> Vec<DeviceChoice> {
-    BT_META_CACHE
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().map(|c| c.choices.clone()))
-        .unwrap_or_default()
+static MACOS_STORAGE_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(target_os = "macos")]
+static MACOS_SAVED_CONFIGS: Mutex<Option<HashMap<String, BluetoothConfig>>> = Mutex::new(None);
+#[cfg(target_os = "macos")]
+static MACOS_LAST_SEEN_IDS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+static MERGED_CHOICES_CACHE: Mutex<Option<Vec<DeviceChoice>>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn macos_load_configs_locked(guard: &mut Option<HashMap<String, BluetoothConfig>>) {
+    if guard.is_some() {
+        return;
+    }
+    let mut map = HashMap::new();
+    if let Ok(path_guard) = MACOS_STORAGE_PATH.lock() {
+        if let Some(ref path) = *path_guard {
+            if let Ok(text) = fs::read_to_string(path) {
+                if let Ok(parsed) = serde_json::from_str::<HashMap<String, BluetoothConfig>>(&text)
+                {
+                    map = parsed;
+                }
+            }
+        }
+    }
+    *guard = Some(map);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "macos")]
+fn macos_save_config(device_id: &str, cfg: BluetoothConfig) {
+    let Ok(mut guard) = MACOS_SAVED_CONFIGS.lock() else {
+        return;
+    };
+    macos_load_configs_locked(&mut guard);
+    let map = guard.get_or_insert_with(HashMap::new);
+    if cfg == DEFAULT_BT_CONFIG {
+        map.remove(device_id);
+    } else {
+        map.insert(device_id.to_owned(), cfg);
+    }
+    if let Ok(path_guard) = MACOS_STORAGE_PATH.lock() {
+        if let Some(ref path) = *path_guard {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(data) = serde_json::to_vec_pretty(map) {
+                let _ = fs::write(path, data);
+            }
+        }
+    }
+}
+
+/// Restores saved macOS `hidutil` presets when a Bluetooth/USB keyboard newly connects or
+/// reconnects after sleep/reboot, without overriding non-default manual OS settings.
+#[cfg(target_os = "macos")]
+fn macos_restore_reconnected(devices: &[BluetoothDevice]) {
+    let saved_map = {
+        let Ok(mut guard) = MACOS_SAVED_CONFIGS.lock() else {
+            return;
+        };
+        macos_load_configs_locked(&mut guard);
+        guard.clone().unwrap_or_default()
+    };
+    let current_ids: HashSet<String> = devices.iter().map(|d| d.id.clone()).collect();
+    let newly_connected: Vec<&BluetoothDevice> = {
+        let Ok(mut prev_guard) = MACOS_LAST_SEEN_IDS.lock() else {
+            return;
+        };
+        let fresh: Vec<&BluetoothDevice> = match prev_guard.as_ref() {
+            Some(prev) => devices.iter().filter(|d| !prev.contains(&d.id)).collect(),
+            None => devices.iter().collect(),
+        };
+        *prev_guard = Some(current_ids);
+        fresh
+    };
+    for dev in newly_connected {
+        let Some(&saved_cfg) = saved_map.get(&dev.id) else {
+            continue;
+        };
+        if saved_cfg == DEFAULT_BT_CONFIG || dev.vid == 0 || dev.pid == 0 {
+            continue;
+        }
+        if read_bt_config(&dev.id, dev.vid, dev.pid, false) == Some(DEFAULT_BT_CONFIG) {
+            let _ = write_bt_config_raw(&dev.id, dev.vid, dev.pid, saved_cfg);
+        }
+    }
+}
+
+pub fn init_storage(dir: Option<PathBuf>) {
+    #[cfg(target_os = "windows")]
+    crate::win_bt::init_storage(dir);
+    #[cfg(target_os = "macos")]
+    if let Some(folder) = dir {
+        if let Ok(mut guard) = MACOS_STORAGE_PATH.lock() {
+            *guard = Some(folder.join("device_tuning.json"));
+        }
+        if let Ok(mut guard) = MACOS_SAVED_CONFIGS.lock() {
+            *guard = None;
+            macos_load_configs_locked(&mut guard);
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = dir;
+}
+
+pub fn shutdown() {
+    #[cfg(target_os = "windows")]
+    crate::win_bt::shutdown();
+}
+
+pub fn has_cached_discovery() -> bool {
+    MERGED_CHOICES_CACHE
+        .lock()
+        .ok()
+        .is_some_and(|g| g.is_some())
+}
+
+/// Returns last discovered Bluetooth & USB-managed choices without spawning any subprocesses.
 pub fn cached_choices() -> Vec<DeviceChoice> {
-    Vec::new()
+    if let Ok(guard) = MERGED_CHOICES_CACHE.lock() {
+        if let Some(ref choices) = *guard {
+            return choices.clone();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return BT_META_CACHE
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|c| c.choices.clone()))
+            .unwrap_or_default();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return crate::win_bt::cached_choices();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+fn format_hid_release(bcd: u16) -> String {
+    if bcd == 0 {
+        return "USB".into();
+    }
+    let major = (bcd >> 8) & 0xFF;
+    let minor_hi = (bcd >> 4) & 0x0F;
+    let minor_lo = bcd & 0x0F;
+    if major <= 99 && minor_hi <= 9 && minor_lo <= 9 {
+        let major_dec = ((major >> 4) * 10) + (major & 0x0F);
+        format!("{major_dec}.{minor_hi}{minor_lo}")
+    } else {
+        format!("{:X}.{:02X}", bcd >> 8, bcd & 0xFF)
+    }
+}
+
+/// Cross-platform read-only discovery of USB-wired Filco MINILA-R Convertible keyboards.
+/// Inspects `HidApi` enumeration metadata only and never opens typing collections.
+fn discover_usb_managed(api: Option<&HidApi>) -> Vec<BluetoothDevice> {
+    let owned;
+    let api = match api {
+        Some(a) => a,
+        None => match HidApi::new() {
+            Ok(a) => {
+                owned = a;
+                &owned
+            }
+            Err(_) => return Vec::new(),
+        },
+    };
+
+    let mut found = Vec::new();
+    for info in api.device_list() {
+        if matches!(info.bus_type(), BusType::Bluetooth) {
+            continue;
+        }
+        #[cfg(target_os = "windows")]
+        if crate::win_bt::is_bt_hid_path(&info.path().to_string_lossy()) {
+            continue;
+        }
+        let product = info.product_string().unwrap_or("").trim();
+        let manufacturer = info.manufacturer_string().unwrap_or("").trim();
+        let vid = info.vendor_id();
+        let pid = info.product_id();
+        if !is_filco_minila_meta(vid, pid, product, manufacturer) {
+            continue;
+        }
+        if found.iter().any(|d: &BluetoothDevice| d.id == "filco-minila-r") {
+            continue;
+        }
+        let product_label = if product.is_empty() {
+            "Filco MINILA-R".to_owned()
+        } else {
+            product.to_owned()
+        };
+        found.push(BluetoothDevice {
+            id: "filco-minila-r".into(),
+            name: "Filco MINILA-R".into(),
+            profile: "filco-minila".into(),
+            product: product_label,
+            vid,
+            pid,
+            address: None,
+            firmware: format_hid_release(info.release_number()),
+            transport: "USB".into(),
+            wireless: false,
+            transport_detail: "USB HID".into(),
+            nkro: Some(true),
+            rate: Some(125),
+            level: None,
+            charging: false,
+            fn_lock: None,
+            host_channel: None,
+            host_count: None,
+        });
+    }
+    found
+}
+
+/// Merges USB-wired managed keyboards ahead of Bluetooth entries for the same device ID (`USB > 蓝牙`).
+pub fn merge_managed_devices(
+    usb_devices: Vec<BluetoothDevice>,
+    bt_devices: Vec<BluetoothDevice>,
+) -> Vec<BluetoothDevice> {
+    let mut merged = usb_devices;
+    for bt in bt_devices {
+        if !merged.iter().any(|d| d.id == bt.id) {
+            merged.push(bt);
+        }
+    }
+    merged
 }
 
 /// Discovers connected macOS Bluetooth keyboards.
 /// Reuses cached `system_profiler` metadata aggressively (60s foreground, 10 min background)
 /// so background CPU stays near 0%, while reading fast `pmset -g accps` (~2ms) for live battery.
 #[cfg(target_os = "macos")]
-pub fn discover(force_refresh: bool, background: bool) -> Vec<BluetoothDevice> {
+fn discover_bt_platform(
+    api: Option<&HidApi>,
+    force_refresh: bool,
+    background: bool,
+) -> Vec<BluetoothDevice> {
     let pmset = read_pmset_accps();
     let ttl = Duration::from_secs(if background {
         BT_CACHE_BG_TTL_SECS
@@ -451,8 +746,8 @@ pub fn discover(force_refresh: bool, background: bool) -> Vec<BluetoothDevice> {
         BT_CACHE_FG_TTL_SECS
     });
 
-    let sp = {
-        let mut guard = BT_META_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let (sp, refreshed) = {
+        let guard = BT_META_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let pmset_changed = guard.as_ref().is_some_and(|c| c.last_pmset != pmset);
         let cache_usable = !force_refresh
             && !pmset_changed
@@ -461,11 +756,15 @@ pub fn discover(force_refresh: bool, background: bool) -> Vec<BluetoothDevice> {
                 .is_some_and(|c| c.fetched_at.elapsed() < ttl);
 
         if cache_usable {
-            guard
-                .as_ref()
-                .map(|c| c.sp_json.clone())
-                .unwrap_or_default()
+            (
+                guard
+                    .as_ref()
+                    .map(|c| c.sp_json.clone())
+                    .unwrap_or_default(),
+                false,
+            )
         } else {
+            drop(guard);
             let fresh = Command::new("system_profiler")
                 .args(["SPBluetoothDataType", "-json"])
                 .output()
@@ -473,36 +772,123 @@ pub fn discover(force_refresh: bool, background: bool) -> Vec<BluetoothDevice> {
                 .filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .unwrap_or_default();
-            if !fresh.is_empty() {
-                let parsed = parse_sp_bluetooth_json(&fresh, &pmset);
-                let choices = parsed.iter().map(BluetoothDevice::choice).collect();
-                *guard = Some(BtMetaCache {
-                    fetched_at: Instant::now(),
-                    sp_json: fresh.clone(),
-                    last_pmset: pmset.clone(),
-                    choices,
-                });
-                return parsed;
-            }
-            fresh
+            (fresh, true)
         }
     };
     if sp.is_empty() {
         return Vec::new();
     }
-    let parsed = parse_sp_bluetooth_json(&sp, &pmset);
+    let mut parsed = parse_sp_bluetooth_json(&sp, &pmset);
+    // Enrich missing VID/PID (if any) from hidapi so macOS `hidutil` can match generic BT keyboards.
+    if parsed.iter().any(|d| d.vid == 0 || d.pid == 0) {
+        let owned;
+        let api_opt = match api {
+            Some(a) => Some(a),
+            None => {
+                owned = HidApi::new().ok();
+                owned.as_ref()
+            }
+        };
+        if let Some(api) = api_opt {
+            for dev in &mut parsed {
+                if dev.vid != 0 && dev.pid != 0 {
+                    continue;
+                }
+                let target = dev.product.to_ascii_lowercase();
+                if let Some(info) = api.device_list().find(|i| {
+                    matches!(i.bus_type(), BusType::Bluetooth)
+                        && i.vendor_id() != 0
+                        && i.product_id() != 0
+                        && i.product_string()
+                            .is_some_and(|p| p.trim().to_ascii_lowercase() == target)
+                }) {
+                    dev.vid = info.vendor_id();
+                    dev.pid = info.product_id();
+                }
+            }
+        }
+    }
+    let choices: Vec<DeviceChoice> = parsed.iter().map(BluetoothDevice::choice).collect();
     if let Ok(mut guard) = BT_META_CACHE.lock() {
-        if let Some(cache) = guard.as_mut() {
+        if refreshed {
+            *guard = Some(BtMetaCache {
+                fetched_at: Instant::now(),
+                sp_json: sp,
+                last_pmset: pmset,
+                choices,
+            });
+        } else if let Some(cache) = guard.as_mut() {
             cache.last_pmset = pmset;
-            cache.choices = parsed.iter().map(BluetoothDevice::choice).collect();
+            cache.choices = choices;
         }
     }
     parsed
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn discover(_force_refresh: bool, _background: bool) -> Vec<BluetoothDevice> {
+#[cfg(target_os = "windows")]
+fn discover_bt_platform(
+    api: Option<&HidApi>,
+    _force_refresh: bool,
+    _background: bool,
+) -> Vec<BluetoothDevice> {
+    crate::win_bt::discover(api)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn discover_bt_platform(
+    _api: Option<&HidApi>,
+    _force_refresh: bool,
+    _background: bool,
+) -> Vec<BluetoothDevice> {
     Vec::new()
+}
+
+pub fn discover_with_api(
+    api: Option<&HidApi>,
+    force_refresh: bool,
+    background: bool,
+) -> Vec<BluetoothDevice> {
+    let usb = discover_usb_managed(api);
+    let bt = discover_bt_platform(api, force_refresh, background);
+    let mut merged = merge_managed_devices(usb, bt);
+
+    // Enrich Logitech K380 with cross-platform HID++ 2.0 hardware state (battery, firmware, Fn-Lock, Easy-Switch).
+    for dev in &mut merged {
+        if dev.profile == "logi-k380" {
+            let vid = if dev.vid != 0 { dev.vid } else { logitech::LOGI_VID };
+            let pid = if dev.pid != 0 { dev.pid } else { logitech::K380_PID };
+            if let Some(hw) = logitech::query_hardware(api, vid, pid) {
+                dev.vid = vid;
+                dev.pid = pid;
+                if let Some(fw) = hw.firmware {
+                    dev.firmware = fw;
+                }
+                if hw.level.is_some() {
+                    dev.level = hw.level;
+                    dev.charging = hw.charging;
+                }
+                dev.fn_lock = hw.fn_lock;
+                dev.host_channel = hw.host_channel;
+                dev.host_count = hw.host_count;
+            }
+        }
+    }
+
+    if let Ok(mut cache) = MERGED_CHOICES_CACHE.lock() {
+        *cache = Some(merged.iter().map(BluetoothDevice::choice).collect());
+    }
+    #[cfg(target_os = "windows")]
+    crate::win_bt::sync_connected_devices(&merged);
+    #[cfg(target_os = "macos")]
+    macos_restore_reconnected(&merged);
+
+    merged
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn discover(force_refresh: bool, background: bool) -> Vec<BluetoothDevice> {
+    discover_with_api(None, force_refresh, background)
 }
 
 #[cfg(target_os = "macos")]
@@ -527,7 +913,12 @@ fn hidutil_get(matching: &str, key: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn read_bt_config(vid: u16, pid: u16, background_only: bool) -> Option<BluetoothConfig> {
+fn read_bt_config(
+    _device_id: &str,
+    vid: u16,
+    pid: u16,
+    background_only: bool,
+) -> Option<BluetoothConfig> {
     if vid == 0 || pid == 0 {
         return None;
     }
@@ -572,9 +963,14 @@ fn read_bt_config(vid: u16, pid: u16, background_only: bool) -> Option<Bluetooth
 }
 
 #[cfg(target_os = "macos")]
-fn write_bt_config(vid: u16, pid: u16, cfg: BluetoothConfig) -> Result<BluetoothConfig, String> {
+fn write_bt_config_raw(
+    device_id: &str,
+    vid: u16,
+    pid: u16,
+    cfg: BluetoothConfig,
+) -> Result<BluetoothConfig, String> {
     if vid == 0 || pid == 0 {
-        return Err("无法定位此蓝牙键盘的 VID/PID，不支持键位与手感配置。".into());
+        return Err("无法定位此键盘的 VID/PID，不支持键位与手感配置。".into());
     }
     let km = KeyMapState {
         mac: cfg.mac,
@@ -607,20 +1003,62 @@ fn write_bt_config(vid: u16, pid: u16, cfg: BluetoothConfig) -> Result<Bluetooth
         .map_err(|e| format!("无法调用 macOS hidutil · {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("macOS 蓝牙配置写入失败 · {}", stderr.trim()));
+        return Err(format!("macOS 键盘配置写入失败 · {}", stderr.trim()));
     }
-    read_bt_config(vid, pid, false)
-        .ok_or_else(|| "配置已发送但未能回读确认，请检查蓝牙连接。".to_owned())
+    read_bt_config(device_id, vid, pid, false)
+        .ok_or_else(|| "配置已发送但未能回读确认，请检查键盘连接。".to_owned())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn read_bt_config(_vid: u16, _pid: u16, _background_only: bool) -> Option<BluetoothConfig> {
+#[cfg(target_os = "macos")]
+fn write_bt_config(
+    device_id: &str,
+    vid: u16,
+    pid: u16,
+    cfg: BluetoothConfig,
+) -> Result<BluetoothConfig, String> {
+    let applied = write_bt_config_raw(device_id, vid, pid, cfg)?;
+    macos_save_config(device_id, applied);
+    Ok(applied)
+}
+
+#[cfg(target_os = "windows")]
+fn read_bt_config(
+    device_id: &str,
+    _vid: u16,
+    _pid: u16,
+    _background_only: bool,
+) -> Option<BluetoothConfig> {
+    crate::win_bt::read_bt_config(device_id)
+}
+
+#[cfg(target_os = "windows")]
+fn write_bt_config(
+    device_id: &str,
+    _vid: u16,
+    _pid: u16,
+    cfg: BluetoothConfig,
+) -> Result<BluetoothConfig, String> {
+    crate::win_bt::write_bt_config(device_id, cfg)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn read_bt_config(
+    _device_id: &str,
+    _vid: u16,
+    _pid: u16,
+    _background_only: bool,
+) -> Option<BluetoothConfig> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
-fn write_bt_config(_vid: u16, _pid: u16, _cfg: BluetoothConfig) -> Result<BluetoothConfig, String> {
-    Err("当前平台暂不支持蓝牙系统级键位配置。".into())
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn write_bt_config(
+    _device_id: &str,
+    _vid: u16,
+    _pid: u16,
+    _cfg: BluetoothConfig,
+) -> Result<BluetoothConfig, String> {
+    Err("当前平台暂不支持系统级键位配置。".into())
 }
 
 fn validate_bt_config(cfg: &BluetoothConfig) -> Result<(), String> {
@@ -679,7 +1117,7 @@ fn apply_bluetooth_change(
             }
             next.swapped = value != 0;
         }
-        _ => return Err("蓝牙模式下固件不支持修改该硬件项，请切至 USB 或 2.4G。".into()),
+        _ => return Err("当前连接模式下不支持修改该硬件项。".into()),
     }
     Ok(next)
 }
@@ -689,29 +1127,64 @@ impl BluetoothDevice {
         DeviceChoice {
             id: self.id.clone(),
             name: self.name.clone(),
-            transport: "蓝牙".into(),
+            transport: self.transport.clone(),
             connected: true,
         }
     }
 
     pub fn snapshot(&self, request: Option<Request>, background: bool) -> Result<Snapshot, String> {
-        let mut bt = read_bt_config(self.vid, self.pid, background && request.is_none());
+        #[cfg(target_os = "windows")]
+        if !background {
+            crate::win_bt::activate_device(&self.id);
+        }
+
+        let mut bt = read_bt_config(&self.id, self.vid, self.pid, background && request.is_none());
         let can_remap = bt.is_some();
+        let mut fn_lock = self.fn_lock;
+        let mut host_channel = self.host_channel;
+        let host_count = self.host_count;
 
         if let Some(req) = request {
-            if !can_remap {
-                return Err("当前蓝牙键盘不支持在系统侧修改配置。".into());
-            }
             if self.product != req.product {
                 return Err("设备已变化，请刷新后再试。".into());
             }
-            let current = bt.unwrap();
-            let next = apply_bluetooth_change(current, &req.change)?;
-            if next != current {
-                bt = Some(write_bt_config(self.vid, self.pid, next)?);
+            match req.change {
+                Change::FnLock { enabled, before } => {
+                    if fn_lock != Some(before) {
+                        return Err("键盘设置已在别处更改，请刷新后再试。".into());
+                    }
+                    if enabled != before {
+                        let vid = if self.vid != 0 { self.vid } else { logitech::LOGI_VID };
+                        let pid = if self.pid != 0 { self.pid } else { logitech::K380_PID };
+                        fn_lock = Some(logitech::set_fn_lock(vid, pid, enabled)?);
+                    }
+                }
+                Change::HostChannel { channel, before } => {
+                    if host_channel != Some(before) {
+                        return Err("键盘通道已在别处更改，请刷新后再试。".into());
+                    }
+                    if channel != before {
+                        let vid = if self.vid != 0 { self.vid } else { logitech::LOGI_VID };
+                        let pid = if self.pid != 0 { self.pid } else { logitech::K380_PID };
+                        logitech::set_host_channel(vid, pid, channel)?;
+                        host_channel = Some(channel);
+                    }
+                }
+                other => {
+                    if !can_remap {
+                        return Err("当前键盘不支持在系统侧修改配置。".into());
+                    }
+                    let current = bt.unwrap();
+                    let next = apply_bluetooth_change(current, &other)?;
+                    if next != current {
+                        bt = Some(write_bt_config(&self.id, self.vid, self.pid, next)?);
+                    }
+                }
             }
         }
 
+        let can_fn_lock = fn_lock.is_some();
+        let can_host_switch = host_channel.is_some() && host_count.is_some_and(|c| c > 1);
         let capabilities = Capabilities {
             light: false,
             mode: can_remap,
@@ -722,6 +1195,8 @@ impl BluetoothDevice {
             win_lock: can_remap,
             swapped: can_remap,
             logo_brightness: false,
+            fn_lock: can_fn_lock,
+            host_switch: can_host_switch,
         };
 
         let detail = match &self.address {
@@ -735,9 +1210,9 @@ impl BluetoothDevice {
             profile: self.profile.clone(),
             product: self.product.clone(),
             firmware: self.firmware.clone(),
-            transport: "蓝牙".into(),
-            wireless: true,
-            writable: can_remap,
+            transport: self.transport.clone(),
+            wireless: self.wireless,
+            writable: can_remap || can_fn_lock || can_host_switch,
             capabilities,
             level: self.level,
             code: if self.charging { 2 } else { 0 },
@@ -751,6 +1226,9 @@ impl BluetoothDevice {
             nkro: self.nkro,
             swapped: bt.map(|k| k.swapped),
             logo_brightness: None,
+            fn_lock,
+            host_channel,
+            host_count,
             detail,
         })
     }
@@ -808,17 +1286,51 @@ Now drawing from 'AC Power'
                   "device_services": "0x800020 < HID ACL >",
                   "device_vendorID": "0x0A5C"
                 }
+              },
+              {
+                "Designer Compact Keyboard": {
+                  "device_address": "ED:95:41:E7:5B:57",
+                  "device_batteryLevelMain": "100 %",
+                  "device_firmwareVersion": "1.38",
+                  "device_minorType": "Keyboard",
+                  "device_productID": "0x0832",
+                  "device_services": "0x400020 < HID BLE >",
+                  "device_vendorID": "0x045E"
+                }
+              },
+              {
+                "Keyboard K380": {
+                  "device_address": "F4:73:35:0B:A3:C6",
+                  "device_minorType": "Keyboard",
+                  "device_productID": "0xB342",
+                  "device_services": "0x800020 < HID ACL >",
+                  "device_vendorID": "0x046D"
+                }
               }
             ]
           }]
         }"#;
         let pmset = " -ATK V75X-1 (id=41817187)\t56%; \n";
         let list = parse_sp_bluetooth_json(json, pmset);
-        assert_eq!(list.len(), 2);
+        assert_eq!(list.len(), 4);
         assert_eq!(list[0].profile, "v75x-bt");
         assert_eq!(list[0].level, Some(56));
         assert_eq!(list[1].profile, "filco-minila");
         assert_eq!(list[1].firmware, "1.1.11");
+        assert_eq!(list[2].id, "ms-designer-compact");
+        assert_eq!(list[2].profile, "ms-designer-compact");
+        assert_eq!(list[2].level, Some(100));
+        assert_eq!(list[2].firmware, "1.38");
+        assert_eq!(list[3].id, "logi-k380");
+        assert_eq!(list[3].profile, "logi-k380");
+
+        // Verify JSON deserialization for K380 hardware change variants matches frontend payloads.
+        let fn_chg: Change =
+            serde_json::from_str(r#"{"kind":"fnlock","enabled":true,"before":false}"#).unwrap();
+        assert!(matches!(fn_chg, Change::FnLock { enabled: true, before: false }));
+        let host_chg: Change =
+            serde_json::from_str(r#"{"kind":"hostchannel","channel":2,"before":1}"#).unwrap();
+        assert!(matches!(host_chg, Change::HostChannel { channel: 2, before: 1 }));
     }
 
     #[test]
@@ -922,5 +1434,66 @@ Now drawing from 'AC Power'
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn recognizes_filco_minila_usb_and_prefers_usb_over_bluetooth() {
+        assert!(is_filco_minila_meta(0x04d9, 0x1818, "MINILA-R Convertible", ""));
+        assert!(is_filco_minila_meta(0x04d9, 0x1818, "USB Keyboard", "DIATEC"));
+        assert!(!is_filco_minila_meta(0x04d9, 0x1818, "USB Keyboard", "Holtek"));
+
+        let usb_filco = BluetoothDevice {
+            id: "filco-minila-r".into(),
+            name: "Filco MINILA-R".into(),
+            profile: "filco-minila".into(),
+            product: "MINILA-R Convertible".into(),
+            vid: 0x04d9,
+            pid: 0x1818,
+            address: None,
+            firmware: "1.11".into(),
+            transport: "USB".into(),
+            wireless: false,
+            transport_detail: "USB HID".into(),
+            nkro: Some(true),
+            rate: Some(125),
+            level: None,
+            charging: false,
+            fn_lock: None,
+            host_channel: None,
+            host_count: None,
+        };
+        let bt_filco = BluetoothDevice {
+            transport: "蓝牙".into(),
+            wireless: true,
+            transport_detail: "BT ACL".into(),
+            ..usb_filco.clone()
+        };
+        let bt_atk = BluetoothDevice {
+            id: "atk-v75x".into(),
+            name: "ATK V75X".into(),
+            profile: "v75x-bt".into(),
+            product: "ATK V75X-1".into(),
+            vid: 0x245a,
+            pid: 0x8276,
+            address: Some("D1:02:77:5A:34:A5".into()),
+            firmware: "BLE".into(),
+            transport: "蓝牙".into(),
+            wireless: true,
+            transport_detail: "BLE".into(),
+            nkro: Some(true),
+            rate: Some(125),
+            level: Some(72),
+            charging: false,
+            fn_lock: None,
+            host_channel: None,
+            host_count: None,
+        };
+        let merged = merge_managed_devices(vec![usb_filco], vec![bt_filco, bt_atk]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].id, "filco-minila-r");
+        assert_eq!(merged[0].transport, "USB");
+        assert!(!merged[0].wireless);
+        assert_eq!(merged[1].id, "atk-v75x");
+        assert_eq!(merged[1].transport, "蓝牙");
     }
 }

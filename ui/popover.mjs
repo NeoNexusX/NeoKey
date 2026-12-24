@@ -1,5 +1,8 @@
-import { getDict, transportText } from './i18n.mjs'
+import { getDict, liveTuningBadge, transportText } from './i18n.mjs'
 import { DEFAULT_DEVICE_ID, estimate, filterPointsByDevice, tone } from './model.mjs'
+
+const isMacOS = /Macintosh/.test(navigator.userAgent)
+const isWindows = /Windows NT/.test(navigator.userAgent)
 
 const $ = id => document.getElementById(id)
 const invoke = (command, args) => window.__TAURI__.core.invoke(command, args)
@@ -84,7 +87,7 @@ function renderHeader() {
     const link = transportText(state.lang, d.transport || (d.wireless ? '2.4G' : 'USB'))
     const parts = [link]
     if (d.code === 2) parts.push(t.charging)
-    else if (d.transport === '蓝牙' && d.writable) parts.push(t.tuningBadge.live)
+    else if (d.bt && d.writable) parts.push(liveTuningBadge(state.lang, isMacOS, isWindows))
     else if (!d.writable) parts.push(t.readOnly)
     else if (d.firmware) parts.push(`FW ${d.firmware}`)
     text.textContent = parts.join(' · ')
@@ -105,7 +108,11 @@ function renderHeader() {
     $('level').textContent = hasLevel ? `${d.level}%` : '—'
     batteryBox.title = hasLevel
       ? (d.code === 2 ? `${d.level}% · ${t.charging}` : `${d.level}%`)
-      : (d.profile === 'filco-minila' ? t.filcoBatteryUnreported : t.batteryUnreported)
+      : (d.profile === 'filco-minila'
+        ? (d.wireless ? t.filcoBatteryUnreported : t.filcoUsbUnreported)
+        : d.profile === 'logi-k380'
+          ? t.k380BatteryUnreported
+          : t.batteryUnreported)
   }
 }
 
@@ -158,7 +165,10 @@ function renderControls() {
       btn.disabled = state.busy || d.rate == null
     }
   } else {
-    $('rateBadge').textContent = d.rate ? p.rateBtBadge(d.rate) : '—'
+    const link = transportText(state.lang, d.transport || 'USB')
+    $('rateBadge').textContent = d.rate
+      ? (d.transport === '蓝牙' ? p.rateBtBadge(d.rate) : p.rateFixedBadge(d.rate, link))
+      : '—'
   }
 
   const hasLight = !!caps().light && !!d.light
@@ -208,6 +218,10 @@ function renderControls() {
       toggle.textContent = t.winLock
       toggle.title = t.winLock
       toggle.setAttribute('aria-pressed', String(Boolean(bt.win_lock)))
+    } else if (profile === 'logi-k380' && caps().fn_lock && d.fn_lock != null) {
+      toggle.textContent = p.fnLockPill
+      toggle.title = t.fnLockTitle
+      toggle.setAttribute('aria-pressed', String(Boolean(d.fn_lock)))
     } else {
       toggle.textContent = p.capsCtrl
       toggle.title = t.capsMode
@@ -244,7 +258,11 @@ function renderSparkline() {
   if (d.level == null && series.length < 2) {
     plot.replaceChildren()
     empty.hidden = false
-    empty.textContent = d.profile === 'filco-minila' ? p.filcoTrendEmpty : t.batteryUnreported
+    empty.textContent = d.profile === 'filco-minila'
+      ? (d.wireless ? p.filcoTrendEmpty : p.filcoUsbTrendEmpty)
+      : d.profile === 'logi-k380'
+        ? t.k380BatteryUnreported
+        : t.batteryUnreported
     meta.textContent = ''
     meta.dataset.tone = 'muted'
     return
@@ -507,6 +525,9 @@ function bindEvents() {
     } else if (profile === 'v75x-bt') {
       const next = !bt.win_lock
       commitBluetooth({ ...bt, win_lock: next }, p.toggleUpdated(t.winLock, next))
+    } else if (profile === 'logi-k380' && caps().fn_lock && d.fn_lock != null) {
+      const next = !d.fn_lock
+      sync({ kind: 'fnlock', enabled: next, before: Boolean(d.fn_lock) }, false, state.selectedId, p.fnLockToggled(next))
     } else {
       const next = bt.caps_mode === 1 ? 0 : 1
       commitBluetooth({ ...bt, caps_mode: next }, p.toggleUpdated(p.capsCtrl, next === 1))
@@ -526,8 +547,7 @@ function bindEvents() {
 }
 
 async function start() {
-  const macOS = /Macintosh/.test(navigator.userAgent)
-  document.documentElement.classList.toggle('macos', macOS)
+  document.documentElement.classList.toggle('macos', isMacOS)
   syncPrefs()
   bindEvents()
   render()

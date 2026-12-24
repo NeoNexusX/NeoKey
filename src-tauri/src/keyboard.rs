@@ -61,10 +61,24 @@ impl Capabilities {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BluetoothConfig {
+    pub mac: bool,
+    pub win_lock: bool,
+    pub swapped: bool,
+    pub caps_mode: u8,
+    pub esc_tilde: bool,
+    pub bs_backslash: bool,
+    pub key_repeat_ms: u16,
+    pub initial_repeat_ms: u16,
+    pub caps_delay_ms: u16,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub id: String,
     pub name: String,
+    pub profile: String,
     pub product: String,
     pub firmware: String,
     pub transport: String,
@@ -75,6 +89,7 @@ pub struct Snapshot {
     pub code: u8,
     pub mac: Option<bool>,
     pub light: Option<Light>,
+    pub bt: Option<BluetoothConfig>,
     pub win_lock: Option<bool>,
     pub rate: Option<u16>,
     pub low_latency: Option<bool>,
@@ -100,6 +115,10 @@ pub enum Change {
         field: Setting,
         before: u16,
         value: u16,
+    },
+    Bluetooth {
+        config: BluetoothConfig,
+        before: BluetoothConfig,
     },
 }
 
@@ -220,6 +239,9 @@ fn edited(c: &Config, change: &Change) -> Result<Config> {
                     }
                 }
             }
+        }
+        Change::Bluetooth { .. } => {
+            return Err("该设置仅适用于蓝牙模式。".into());
         }
     }
     Ok(next)
@@ -425,6 +447,7 @@ impl Board {
         Ok(Snapshot {
             id: "atk-v75x".into(),
             name: "ATK V75X".into(),
+            profile: "v75x-hid".into(),
             product: self.product.clone(),
             firmware: self.firmware.clone(),
             transport: if self.wireless { "2.4G" } else { "USB" }.into(),
@@ -435,6 +458,7 @@ impl Board {
             code: p[1],
             mac: Some(c[27] == 1),
             light: Some(Light::read(&c)),
+            bt: None,
             win_lock: Some(c[Setting::WinLock as usize] != 0),
             rate: Setting::rate(&c),
             low_latency: Some(c[Setting::LowLatency as usize] != 0),

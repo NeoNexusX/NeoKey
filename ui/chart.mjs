@@ -41,9 +41,10 @@ export function ticks(start, end, width) {
 
 const views = new WeakMap()
 
-export function batteryChart(figure, points, days, emptyMessage = '暂无数据') {
+export function batteryChart(figure, points, days, options = {}) {
   if (!views.has(figure)) views.set(figure, create(figure))
-  views.get(figure).draw(points, days, emptyMessage)
+  const opts = typeof options === 'string' ? { emptyText: options } : options
+  views.get(figure).draw(points, days, opts)
 }
 
 function create(figure) {
@@ -52,16 +53,16 @@ function create(figure) {
   const tip = figure.querySelector('.tip'), live = figure.querySelector('output')
   // Room for the "100%" labels on the right and the time labels below.
   const edge = { left: 5, right: 42, top: 12, bottom: 28 }
-  let points = [], days = 1, emptyLabel = '暂无数据', visible = [], from = 0, span = 1, active = -1
+  let points = [], days = 1, opts = {}, visible = [], from = 0, span = 1, active = -1
 
   const X = t => edge.left + ((t - from) / span) * (svg.clientWidth - edge.left - edge.right)
   const Y = level => svg.clientHeight - edge.bottom - (level / 100) * (svg.clientHeight - edge.top - edge.bottom)
   const dot = (p, r) => `<circle class="dot" cx="${X(p.t)}" cy="${Y(p.level)}" r="${r}"/>`
 
-  function draw(next, range, emptyMessage = '暂无数据') {
+  function draw(next, range, nextOpts = {}) {
     points = next
     days = range
-    emptyLabel = emptyMessage
+    opts = nextOpts
     const { width: w, height: h } = svg.getBoundingClientRect()
     if (!w) return
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`)
@@ -100,8 +101,8 @@ function create(figure) {
     }
     // A single sample has no trend to show yet.
     const hint = message => `<text class="empty" x="${w / 2}" y="${(edge.top + y1) / 2}" text-anchor="middle">${message}</text>`
-    if (!visible.length) html = hint(emptyLabel)
-    else if (visible.length === 1) html += hint('等待下次采样')
+    if (!visible.length) html = hint(opts.emptyText || '暂无数据')
+    else if (visible.length === 1) html += hint(opts.waitingText || '等待下次采样')
     plot.innerHTML = html
 
     const levels = visible.map(p => p.level)
@@ -125,7 +126,8 @@ function create(figure) {
     cursor.setAttribute('x2', x)
     ring.setAttribute('cx', x)
     ring.setAttribute('cy', y)
-    const link = pointTransport(p)
+    const rawLink = pointTransport(p)
+    const link = opts.formatTransport ? opts.formatTransport(rawLink) : rawLink
     tip.replaceChildren(
       Object.assign(document.createElement('b'), { textContent: `${p.level}%` }),
       Object.assign(document.createElement('span'), { textContent: `${stamp(p.t)} · ${link}` })
@@ -158,7 +160,7 @@ function create(figure) {
     else return
     e.preventDefault()
   }
-  new ResizeObserver(() => draw(points, days, emptyLabel)).observe(figure)
+  new ResizeObserver(() => draw(points, days, opts)).observe(figure)
 
   return { draw }
 }

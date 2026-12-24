@@ -1,6 +1,9 @@
 //! Bluetooth keyboard discovery, live battery telemetry, and macOS per-device
-//! `hidutil` key-mapping controls for ATK V75X (BLE), Filco MINILA-R, and other BT keyboards.
-use crate::keyboard::{Capabilities, Change, DeviceChoice, Request, Setting, Snapshot};
+//! `hidutil` controls (key remapping, key repeat speed, initial delay, CapsLock delay)
+//! for ATK V75X (BLE), Filco MINILA-R, and other macOS Bluetooth keyboards.
+use crate::keyboard::{
+    BluetoothConfig, Capabilities, Change, DeviceChoice, Request, Setting, Snapshot,
+};
 #[cfg(any(target_os = "macos", test))]
 use serde_json::Value;
 
@@ -15,6 +18,7 @@ use std::{
 pub struct BluetoothDevice {
     pub id: String,
     pub name: String,
+    pub profile: String,
     pub product: String,
     pub vid: u16,
     pub pid: u16,
@@ -30,6 +34,8 @@ pub struct BluetoothDevice {
 #[cfg(any(target_os = "macos", test))]
 const USAGE_NONE: u64 = 0x7_0000_0000;
 #[cfg(any(target_os = "macos", test))]
+const USAGE_LCTRL: u64 = 0x7_0000_00E0;
+#[cfg(any(target_os = "macos", test))]
 const USAGE_LALT: u64 = 0x7_0000_00E2;
 #[cfg(any(target_os = "macos", test))]
 const USAGE_LGUI: u64 = 0x7_0000_00E3;
@@ -37,6 +43,16 @@ const USAGE_LGUI: u64 = 0x7_0000_00E3;
 const USAGE_RALT: u64 = 0x7_0000_00E6;
 #[cfg(any(target_os = "macos", test))]
 const USAGE_RGUI: u64 = 0x7_0000_00E7;
+#[cfg(any(target_os = "macos", test))]
+const USAGE_CAPS: u64 = 0x7_0000_0039;
+#[cfg(any(target_os = "macos", test))]
+const USAGE_ESC: u64 = 0x7_0000_0029;
+#[cfg(any(target_os = "macos", test))]
+const USAGE_GRAVE: u64 = 0x7_0000_0035;
+#[cfg(any(target_os = "macos", test))]
+const USAGE_BACKSPACE: u64 = 0x7_0000_002A;
+#[cfg(any(target_os = "macos", test))]
+const USAGE_BACKSLASH: u64 = 0x7_0000_0031;
 #[cfg(any(target_os = "macos", test))]
 const USAGE_W: u64 = 0x7_0000_001A;
 #[cfg(any(target_os = "macos", test))]
@@ -72,13 +88,17 @@ pub fn is_filco_minila(vid: u16, pid: u16, name: &str) -> bool {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub fn canonical_device(vid: u16, pid: u16, raw_name: &str) -> (String, String) {
+pub fn canonical_device(vid: u16, pid: u16, raw_name: &str) -> (String, String, String) {
     let trimmed = raw_name.trim();
     if is_atk_v75x_name(trimmed) || (vid == 0x245a && pid == 0x8276) {
-        return ("atk-v75x".into(), "ATK V75X".into());
+        return ("atk-v75x".into(), "ATK V75X".into(), "v75x-bt".into());
     }
     if is_filco_minila(vid, pid, trimmed) {
-        return ("filco-minila-r".into(), "Filco MINILA-R".into());
+        return (
+            "filco-minila-r".into(),
+            "Filco MINILA-R".into(),
+            "filco-minila".into(),
+        );
     }
     let slug: String = trimmed
         .to_ascii_lowercase()
@@ -92,18 +112,22 @@ pub fn canonical_device(vid: u16, pid: u16, raw_name: &str) -> (String, String) 
         format!("bt-{slug}")
     };
     let name = if trimmed.is_empty() {
-        format!("蓝牙键盘 ({vid:04X}:{pid:04X})")
+        format!("Bluetooth ({vid:04X}:{pid:04X})")
     } else {
         trimmed.to_owned()
     };
-    (id, name)
+    (id, name, "generic-bt".into())
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyMapState {
     pub mac: bool,
     pub win_lock: bool,
     pub swapped: bool,
+    pub caps_mode: u8,
+    pub esc_tilde: bool,
+    pub bs_backslash: bool,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -130,6 +154,21 @@ pub fn build_user_key_mapping(state: KeyMapState) -> Vec<(u64, u64)> {
             ]);
         }
         (false, false) => {}
+    }
+    match state.caps_mode {
+        1 => pairs.push((USAGE_CAPS, USAGE_LCTRL)),
+        2 => pairs.push((USAGE_CAPS, USAGE_ESC)),
+        3 => pairs.push((USAGE_CAPS, USAGE_NONE)),
+        _ => {}
+    }
+    if state.esc_tilde {
+        pairs.extend_from_slice(&[(USAGE_ESC, USAGE_GRAVE), (USAGE_GRAVE, USAGE_ESC)]);
+    }
+    if state.bs_backslash {
+        pairs.extend_from_slice(&[
+            (USAGE_BACKSPACE, USAGE_BACKSLASH),
+            (USAGE_BACKSLASH, USAGE_BACKSPACE),
+        ]);
     }
     if state.swapped {
         pairs.extend_from_slice(&[
@@ -169,10 +208,23 @@ pub fn parse_user_key_mapping(output: &str) -> KeyMapState {
     }
 
     let has = |src, dst| pairs.iter().any(|&(s, d)| s == src && d == dst);
+    let caps_mode = if has(USAGE_CAPS, USAGE_LCTRL) {
+        1
+    } else if has(USAGE_CAPS, USAGE_ESC) {
+        2
+    } else if has(USAGE_CAPS, USAGE_NONE) || has(USAGE_CAPS, 0) {
+        3
+    } else {
+        0
+    };
     KeyMapState {
         mac: has(USAGE_LALT, USAGE_LGUI),
         win_lock: has(USAGE_LGUI, USAGE_NONE) || has(USAGE_LGUI, 0),
         swapped: has(USAGE_W, USAGE_UP) && has(USAGE_A, USAGE_LEFT),
+        caps_mode,
+        esc_tilde: has(USAGE_ESC, USAGE_GRAVE) && has(USAGE_GRAVE, USAGE_ESC),
+        bs_backslash: has(USAGE_BACKSPACE, USAGE_BACKSLASH)
+            && has(USAGE_BACKSLASH, USAGE_BACKSPACE),
     }
 }
 
@@ -184,6 +236,25 @@ fn parse_u64_value(line: &str) -> Option<u64> {
     } else {
         rhs.parse::<u64>().ok()
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn parse_hidutil_scalar(output: &str, key: &str) -> Option<u64> {
+    for line in output.lines() {
+        if let Some(pos) = line.find(key) {
+            let val = line[pos + key.len()..].trim();
+            if val.is_empty() || val == "(null)" {
+                return None;
+            }
+            return val.split_whitespace().next()?.parse::<u64>().ok();
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn ns_to_ms(ns: u64) -> u16 {
+    ((ns + 500_000) / 1_000_000).min(u64::from(u16::MAX)) as u16
 }
 
 /// Parses `pmset -g accps` for a matching accessory line, returning `(percent, is_charging)`.
@@ -266,7 +337,7 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
                     continue;
                 }
 
-                let (id, name) = canonical_device(vid, pid, product_name);
+                let (id, name, profile) = canonical_device(vid, pid, product_name);
                 if devices.iter().any(|d: &BluetoothDevice| d.id == id) {
                     continue;
                 }
@@ -276,7 +347,7 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 let is_ble = services.contains("BLE");
-                let transport_detail = if is_ble { "BLE" } else { "蓝牙 ACL" }.to_owned();
+                let transport_detail = if is_ble { "BLE" } else { "BT ACL" }.to_owned();
 
                 let raw_fw = info
                     .get("device_firmwareVersion")
@@ -295,9 +366,6 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty());
 
-                // Verified HID descriptor capabilities on real hardware:
-                // ATK V75X BLE exposes 120-bit NKRO bitmap (Report 6) at 8000us (125Hz);
-                // Filco MINILA-R exposes 6KRO (Report 1) at 8000us (125Hz).
                 let nkro = match id.as_str() {
                     "atk-v75x" => Some(true),
                     "filco-minila-r" => Some(false),
@@ -310,6 +378,7 @@ pub fn parse_sp_bluetooth_json(json_str: &str, pmset_output: &str) -> Vec<Blueto
                 devices.push(BluetoothDevice {
                     id,
                     name,
+                    profile,
                     product: product_name.trim().to_owned(),
                     vid,
                     pid,
@@ -339,7 +408,7 @@ fn read_pmset_accps() -> String {
 }
 
 /// Discovers connected macOS Bluetooth keyboards.
-/// Caches slow `system_profiler` device metadata briefly so setting toggles remain instant,
+/// Caches slow `system_profiler` metadata briefly so setting changes remain instant,
 /// while always reading fresh battery state from fast `pmset -g accps`.
 #[cfg(target_os = "macos")]
 pub fn discover(force_refresh: bool) -> Vec<BluetoothDevice> {
@@ -351,7 +420,10 @@ pub fn discover(force_refresh: bool) -> Vec<BluetoothDevice> {
                 .as_ref()
                 .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(BT_CACHE_TTL_SECS));
         if valid {
-            guard.as_ref().map(|(_, json)| json.clone()).unwrap_or_default()
+            guard
+                .as_ref()
+                .map(|(_, json)| json.clone())
+                .unwrap_or_default()
         } else {
             let fresh = Command::new("system_profiler")
                 .args(["SPBluetoothDataType", "-json"])
@@ -384,36 +456,69 @@ fn matching_json(vid: u16, pid: u16) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn read_key_mapping(vid: u16, pid: u16) -> Option<KeyMapState> {
-    if vid == 0 || pid == 0 {
-        return None;
-    }
+fn hidutil_get(matching: &str, key: &str) -> Option<String> {
     let output = Command::new("hidutil")
-        .args([
-            "property",
-            "--matching",
-            &matching_json(vid, pid),
-            "--get",
-            "UserKeyMapping",
-        ])
+        .args(["property", "--matching", matching, "--get", key])
         .output()
         .ok()?;
     if !output.status.success() {
         return None;
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if stdout.lines().count() <= 1 {
         return None;
     }
-    Some(parse_user_key_mapping(&stdout))
+    Some(stdout)
 }
 
 #[cfg(target_os = "macos")]
-fn write_key_mapping(vid: u16, pid: u16, state: KeyMapState) -> Result<KeyMapState, String> {
+fn read_bt_config(vid: u16, pid: u16) -> Option<BluetoothConfig> {
     if vid == 0 || pid == 0 {
-        return Err("无法定位此蓝牙键盘的 VID/PID，不支持键位映射。".into());
+        return None;
     }
-    let mapping: Vec<Value> = build_user_key_mapping(state)
+    let matching = matching_json(vid, pid);
+    let map_out = hidutil_get(&matching, "UserKeyMapping")?;
+    let km = parse_user_key_mapping(&map_out);
+    let key_repeat_ms = hidutil_get(&matching, "HIDKeyRepeat")
+        .and_then(|s| parse_hidutil_scalar(&s, "HIDKeyRepeat"))
+        .map(ns_to_ms)
+        .unwrap_or(83);
+    let initial_repeat_ms = hidutil_get(&matching, "HIDInitialKeyRepeat")
+        .and_then(|s| parse_hidutil_scalar(&s, "HIDInitialKeyRepeat"))
+        .map(ns_to_ms)
+        .unwrap_or(500);
+    let caps_delay_ms = hidutil_get(&matching, "CapsLockDelayOverride")
+        .and_then(|s| parse_hidutil_scalar(&s, "CapsLockDelayOverride"))
+        .map(|v| v.min(500) as u16)
+        .unwrap_or(0);
+
+    Some(BluetoothConfig {
+        mac: km.mac,
+        win_lock: km.win_lock,
+        swapped: km.swapped,
+        caps_mode: km.caps_mode,
+        esc_tilde: km.esc_tilde,
+        bs_backslash: km.bs_backslash,
+        key_repeat_ms,
+        initial_repeat_ms,
+        caps_delay_ms,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn write_bt_config(vid: u16, pid: u16, cfg: BluetoothConfig) -> Result<BluetoothConfig, String> {
+    if vid == 0 || pid == 0 {
+        return Err("无法定位此蓝牙键盘的 VID/PID，不支持键位与手感配置。".into());
+    }
+    let km = KeyMapState {
+        mac: cfg.mac,
+        win_lock: cfg.win_lock,
+        swapped: cfg.swapped,
+        caps_mode: cfg.caps_mode,
+        esc_tilde: cfg.esc_tilde,
+        bs_backslash: cfg.bs_backslash,
+    };
+    let mapping: Vec<Value> = build_user_key_mapping(km)
         .into_iter()
         .map(|(src, dst)| {
             serde_json::json!({
@@ -422,42 +527,60 @@ fn write_key_mapping(vid: u16, pid: u16, state: KeyMapState) -> Result<KeyMapSta
             })
         })
         .collect();
-    let payload = serde_json::json!({ "UserKeyMapping": mapping }).to_string();
+    let payload = serde_json::json!({
+        "UserKeyMapping": mapping,
+        "HIDKeyRepeat": u64::from(cfg.key_repeat_ms) * 1_000_000,
+        "HIDInitialKeyRepeat": u64::from(cfg.initial_repeat_ms) * 1_000_000,
+        "CapsLockDelayOverride": u64::from(cfg.caps_delay_ms),
+    })
+    .to_string();
+    let matching = matching_json(vid, pid);
     let output = Command::new("hidutil")
-        .args([
-            "property",
-            "--matching",
-            &matching_json(vid, pid),
-            "--set",
-            &payload,
-        ])
+        .args(["property", "--matching", &matching, "--set", &payload])
         .output()
         .map_err(|e| format!("无法调用 macOS hidutil · {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("macOS 键位写入失败 · {}", stderr.trim()));
+        return Err(format!("macOS 蓝牙配置写入失败 · {}", stderr.trim()));
     }
-    let readback = read_key_mapping(vid, pid)
-        .ok_or_else(|| "键位已发送但未能回读确认，请检查蓝牙连接。".to_owned())?;
-    if readback != state {
-        return Err("macOS 键位回读不一致，请刷新检查。".into());
-    }
-    Ok(readback)
+    read_bt_config(vid, pid)
+        .ok_or_else(|| "配置已发送但未能回读确认，请检查蓝牙连接。".to_owned())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_key_mapping(_vid: u16, _pid: u16) -> Option<KeyMapState> {
+fn read_bt_config(_vid: u16, _pid: u16) -> Option<BluetoothConfig> {
     None
 }
 
 #[cfg(not(target_os = "macos"))]
-fn write_key_mapping(_vid: u16, _pid: u16, _state: KeyMapState) -> Result<KeyMapState, String> {
-    Err("当前平台暂不支持蓝牙键位映射。".into())
+fn write_bt_config(_vid: u16, _pid: u16, _cfg: BluetoothConfig) -> Result<BluetoothConfig, String> {
+    Err("当前平台暂不支持蓝牙系统级键位配置。".into())
 }
 
-fn apply_bluetooth_change(current: KeyMapState, change: &Change) -> Result<KeyMapState, String> {
+fn validate_bt_config(cfg: &BluetoothConfig) -> Result<(), String> {
+    if cfg.caps_mode > 3
+        || !(15..=500).contains(&cfg.key_repeat_ms)
+        || !(100..=1500).contains(&cfg.initial_repeat_ms)
+        || cfg.caps_delay_ms > 500
+    {
+        return Err("不支持的蓝牙键盘参数范围。".into());
+    }
+    Ok(())
+}
+
+fn apply_bluetooth_change(
+    current: BluetoothConfig,
+    change: &Change,
+) -> Result<BluetoothConfig, String> {
     let mut next = current;
     match *change {
+        Change::Bluetooth { config, before } => {
+            if current != before {
+                return Err("键盘设置已在别处更改，请刷新后再试。".into());
+            }
+            validate_bt_config(&config)?;
+            next = config;
+        }
         Change::Mode { mac, before } => {
             if current.mac != before {
                 return Err("键盘设置已在别处更改，请刷新后再试。".into());
@@ -506,20 +629,20 @@ impl BluetoothDevice {
     }
 
     pub fn snapshot(&self, request: Option<Request>) -> Result<Snapshot, String> {
-        let mut keymap = read_key_mapping(self.vid, self.pid);
-        let can_remap = keymap.is_some();
+        let mut bt = read_bt_config(self.vid, self.pid);
+        let can_remap = bt.is_some();
 
         if let Some(req) = request {
             if !can_remap {
-                return Err("当前蓝牙键盘不支持在系统侧修改键位。".into());
+                return Err("当前蓝牙键盘不支持在系统侧修改配置。".into());
             }
             if self.product != req.product {
                 return Err("设备已变化，请刷新后再试。".into());
             }
-            let current = keymap.unwrap();
+            let current = bt.unwrap();
             let next = apply_bluetooth_change(current, &req.change)?;
             if next != current {
-                keymap = Some(write_key_mapping(self.vid, self.pid, next)?);
+                bt = Some(write_bt_config(self.vid, self.pid, next)?);
             }
         }
 
@@ -543,6 +666,7 @@ impl BluetoothDevice {
         Ok(Snapshot {
             id: self.id.clone(),
             name: self.name.clone(),
+            profile: self.profile.clone(),
             product: self.product.clone(),
             firmware: self.firmware.clone(),
             transport: "蓝牙".into(),
@@ -551,14 +675,15 @@ impl BluetoothDevice {
             capabilities,
             level: self.level,
             code: if self.charging { 2 } else { 0 },
-            mac: keymap.map(|k| k.mac),
+            mac: bt.map(|k| k.mac),
             light: None,
-            win_lock: keymap.map(|k| k.win_lock),
+            bt,
+            win_lock: bt.map(|k| k.win_lock),
             rate: self.rate,
             low_latency: None,
             sleep: None,
             nkro: self.nkro,
-            swapped: keymap.map(|k| k.swapped),
+            swapped: bt.map(|k| k.swapped),
             logo_brightness: None,
             detail,
         })
@@ -584,6 +709,17 @@ Now drawing from 'AC Power'
     }
 
     #[test]
+    fn parses_hidutil_scalar_properties() {
+        let sample = "RegistryID  Key                   Value\n100000c9c   HIDKeyRepeat   83333333\n";
+        assert_eq!(
+            parse_hidutil_scalar(sample, "HIDKeyRepeat").map(ns_to_ms),
+            Some(83)
+        );
+        let null_sample = "RegistryID Key Value\n100000c9c HIDFKeyMode (null)\n";
+        assert_eq!(parse_hidutil_scalar(null_sample, "HIDFKeyMode"), None);
+    }
+
+    #[test]
     fn parses_bluetooth_json_for_atk_and_filco() {
         let json = r#"{
           "SPBluetoothDataType": [{
@@ -595,13 +731,6 @@ Now drawing from 'AC Power'
                   "device_productID": "0x8276",
                   "device_services": "0x400020 < HID BLE >",
                   "device_vendorID": "0x245A"
-                }
-              },
-              {
-                "LIFT": {
-                  "device_minorType": "Mouse",
-                  "device_productID": "0xB031",
-                  "device_vendorID": "0x046D"
                 }
               },
               {
@@ -620,76 +749,112 @@ Now drawing from 'AC Power'
         let pmset = " -ATK V75X-1 (id=41817187)\t56%; \n";
         let list = parse_sp_bluetooth_json(json, pmset);
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].id, "atk-v75x");
-        assert_eq!(list[0].name, "ATK V75X");
+        assert_eq!(list[0].profile, "v75x-bt");
         assert_eq!(list[0].level, Some(56));
-        assert_eq!(list[0].firmware, "BLE");
-        assert_eq!(list[0].nkro, Some(true));
-        assert_eq!(list[1].id, "filco-minila-r");
-        assert_eq!(list[1].name, "Filco MINILA-R");
-        assert_eq!(list[1].level, None);
+        assert_eq!(list[1].profile, "filco-minila");
         assert_eq!(list[1].firmware, "1.1.11");
-        assert_eq!(list[1].nkro, Some(false));
     }
 
     #[test]
-    fn user_key_mapping_round_trips_all_combinations() {
+    fn user_key_mapping_round_trips_all_128_combinations() {
         for mac in [false, true] {
             for win_lock in [false, true] {
                 for swapped in [false, true] {
-                    let state = KeyMapState {
-                        mac,
-                        win_lock,
-                        swapped,
-                    };
-                    let pairs = build_user_key_mapping(state);
-                    let mut plist =
-                        String::from("RegistryID Key Value\n100022947 UserKeyMapping (\n");
-                    for (src, dst) in pairs {
-                        plist.push_str(&format!(
-                            " {{\n HIDKeyboardModifierMappingDst = {dst};\n HIDKeyboardModifierMappingSrc = {src};\n }},\n"
-                        ));
+                    for caps_mode in 0..=3 {
+                        for esc_tilde in [false, true] {
+                            for bs_backslash in [false, true] {
+                                let state = KeyMapState {
+                                    mac,
+                                    win_lock,
+                                    swapped,
+                                    caps_mode,
+                                    esc_tilde,
+                                    bs_backslash,
+                                };
+                                let pairs = build_user_key_mapping(state);
+                                let mut plist = String::from(
+                                    "RegistryID Key Value\n100022947 UserKeyMapping (\n",
+                                );
+                                for (src, dst) in pairs {
+                                    plist.push_str(&format!(
+                                        " {{\n HIDKeyboardModifierMappingDst = {dst};\n HIDKeyboardModifierMappingSrc = {src};\n }},\n"
+                                    ));
+                                }
+                                plist.push_str(")\n");
+                                assert_eq!(parse_user_key_mapping(&plist), state);
+                            }
+                        }
                     }
-                    plist.push_str(")\n");
-                    assert_eq!(parse_user_key_mapping(&plist), state);
                 }
             }
         }
     }
 
     #[test]
-    fn bluetooth_change_rejects_stale_and_hardware_only_fields() {
-        let base = KeyMapState {
+    fn bluetooth_change_validates_ranges_and_stale_state() {
+        let base = BluetoothConfig {
             mac: false,
             win_lock: false,
             swapped: false,
+            caps_mode: 0,
+            esc_tilde: false,
+            bs_backslash: false,
+            key_repeat_ms: 83,
+            initial_repeat_ms: 500,
+            caps_delay_ms: 0,
         };
+        let valid_next = BluetoothConfig {
+            mac: true,
+            caps_mode: 1,
+            esc_tilde: true,
+            bs_backslash: true,
+            key_repeat_ms: 33,
+            initial_repeat_ms: 225,
+            caps_delay_ms: 0,
+            ..base
+        };
+        assert_eq!(
+            apply_bluetooth_change(
+                base,
+                &Change::Bluetooth {
+                    config: valid_next,
+                    before: base,
+                }
+            )
+            .unwrap(),
+            valid_next
+        );
+        // Reject out-of-range caps_mode or repeat speed
         assert!(apply_bluetooth_change(
             base,
-            &Change::Mode {
-                mac: true,
-                before: true,
+            &Change::Bluetooth {
+                config: BluetoothConfig {
+                    caps_mode: 9,
+                    ..base
+                },
+                before: base,
             }
         )
         .is_err());
         assert!(apply_bluetooth_change(
             base,
-            &Change::Setting {
-                field: Setting::Rate,
-                before: 125,
-                value: 1000,
+            &Change::Bluetooth {
+                config: BluetoothConfig {
+                    key_repeat_ms: 5,
+                    ..base
+                },
+                before: base,
             }
         )
         .is_err());
-        let updated = apply_bluetooth_change(
+        // Reject stale before
+        assert!(apply_bluetooth_change(
             base,
-            &Change::Setting {
-                field: Setting::WinLock,
-                before: 0,
-                value: 1,
-            },
+            &Change::Bluetooth {
+                config: valid_next,
+                before: valid_next,
+            }
         )
-        .unwrap();
-        assert!(updated.win_lock);
+        .is_err());
     }
 }

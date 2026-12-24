@@ -369,7 +369,7 @@ html.macos[data-glass="solid"] .panel {
 }
 html.frameless .titlebar-tools { margin-right: 10px }
 
-.glass-btn {
+.pill-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -385,10 +385,10 @@ html.frameless .titlebar-tools { margin-right: 10px }
   white-space: nowrap;
   transition: background .15s, border-color .15s, transform .1s;
 }
+.pill-btn:hover { background: var(--control-hover); border-color: var(--line-strong) }
+.pill-btn:active { transform: scale(.96) }
+.pill-btn svg { width: 13.5px; height: 13.5px; color: var(--accent) }
 html:not(.macos) .glass-btn { display: none }
-.glass-btn:hover { background: var(--control-hover); border-color: var(--line-strong) }
-.glass-btn:active { transform: scale(.96) }
-.glass-btn svg { width: 13.5px; height: 13.5px; color: var(--accent) }
 
 .tool {
   display: grid;
@@ -468,8 +468,29 @@ html.inactive .window-controls button:not(:hover) { opacity: .55 }
   stroke-width: 1.75;
 }
 .lighting .icon { color: var(--amber); background: var(--amber-tint) }
+.tuning .icon { color: var(--accent); background: var(--accent-tint) }
+.tuning[data-profile="filco-minila"] .icon { color: var(--keyboard-icon); background: var(--keyboard-tint) }
 .keyboard .icon { color: var(--keyboard-icon); background: var(--keyboard-tint) }
 .charging .icon { color: var(--green-fill); background: var(--green-tint) }
+
+.badge-pill {
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tuning[data-profile="filco-minila"] .badge-pill {
+  background: var(--keyboard-tint);
+  color: var(--keyboard-icon);
+}
+.badge-pill[data-readonly="true"] {
+  background: var(--well);
+  color: var(--muted);
+}
 
 /* Shared macOS Pop-up Button controls (double chevron). Older webviews retain native menus. */
 .popup { position: relative; width: 150px; margin-left: auto }
@@ -581,9 +602,40 @@ option { color: var(--text); background: var(--surface) }
 
 /* Apple sliders & color wells */
 .ranges { display: grid; align-content: space-evenly; flex: 1; gap: 10px; padding: 12px 0 }
-.range { display: grid; align-items: center; grid-template-columns: 2.6em 1fr 1.2em; gap: 14px }
-.range label { font-size: 13px; font-weight: 500; color: var(--muted) }
-.range output { text-align: right; font-size: 13px; font-weight: 600; color: var(--text) }
+.range { display: grid; align-items: center; grid-template-columns: 3.2em 1fr 1.6em; gap: 14px }
+.range.wide-label { grid-template-columns: 4.5em 1fr 3.8em }
+.range label { font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap }
+.range output { text-align: right; font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap }
+
+.presets { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
+.preset-chip {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  background: var(--control-bg);
+  box-shadow: var(--control-shadow);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s, color .15s, transform .1s, box-shadow .15s;
+}
+.preset-chip:hover:not(:disabled) { background: var(--control-hover); border-color: var(--line-strong) }
+.preset-chip:active:not(:disabled) { transform: scale(.96) }
+.preset-chip[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.tuning[data-profile="filco-minila"] .preset-chip[aria-pressed="true"] {
+  background: var(--keyboard-tint);
+  color: var(--keyboard-icon);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--keyboard-icon) 34%, transparent);
+}
+.preset-chip:disabled { opacity: .45 }
 .slider { position: relative; height: 24px }
 .slider .track, .slider .fill {
   position: absolute;
@@ -783,12 +835,15 @@ option { color: var(--text); background: var(--surface) }
 .facts div { display: flex; justify-content: space-between; align-items: center; gap: 6px }
 .facts dt { font-size: 13px; font-weight: 450; color: var(--muted); white-space: nowrap }
 .facts dd { position: relative; width: clamp(88px, 9vw, 108px); min-width: 0; font-size: 13px; font-weight: 550 }
-#firmware {
+#firmware, #btFirmware, #btLink, #btRate, #btNkro, #btAddr {
   padding-left: 10px;
   color: var(--text);
   font-weight: 600;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+#btAddr { font-size: 12px; color: var(--muted); font-weight: 500 }
 
 /* One battery surface, with the same column alignment as the controls above. */
 .battery {

@@ -21,7 +21,11 @@
     </div>
     <span class="connection" id="connection" data-state="connecting" role="status">连接中…</span>
     <div class="titlebar-tools" data-drag="false">
-      <button type="button" class="glass-btn" id="glassBtn" aria-label="切换玻璃效果" title="切换 macOS 原生玻璃效果">
+      <button type="button" class="pill-btn" id="langBtn" aria-label="切换中英文" title="切换为 English">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.7 1.6 2.5 3.6 2.5 5.6S9.7 12 8 13.6C6.3 12 5.5 10 5.5 8S6.3 4 8 2.4Z"/></svg>
+        <span id="langLabel">中</span>
+      </button>
+      <button type="button" class="pill-btn glass-btn" id="glassBtn" aria-label="切换玻璃效果" title="切换 macOS 原生玻璃效果">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 13.6 5.4 8 8.6 2.4 5.4Z"/><path d="M2.4 8.2 8 11.4l5.6-3.2"/><path d="M2.4 10.9 8 14.1l5.6-3.2"/></svg>
         <span id="glassLabel">液态</span>
       </button>
@@ -41,10 +45,11 @@
       <p class="notice" id="notice" role="status" hidden></p>
 
       <div class="settings">
-        <section class="panel lighting" aria-labelledby="lightingTitle">
+        <!-- USB / 2.4G Hardware RGB Lighting Card -->
+        <section class="panel lighting" id="lightingCard" aria-labelledby="lightingTitle">
           <header class="section-head">
             <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v1.8m0 11.4v1.8m-7.5-7.5h1.8m11.4 0h1.8M4.7 4.7 6 6m8 8 1.3 1.3m0-10.6L14 6m-8 8-1.3 1.3"/></svg>
-            <h2 id="lightingTitle"><label for="effect">灯效</label></h2>
+            <h2 id="lightingTitle"><label for="effect" id="lightingTitleText">灯效</label></h2>
             <div class="popup">
               <select id="effect" disabled><option value="" disabled hidden>—</option></select>
             </div>
@@ -52,7 +57,7 @@
 
           <div class="ranges">
             <div class="range">
-              <label for="brightness">亮度</label>
+              <label for="brightness" id="brightnessLabel">亮度</label>
               <div class="slider">
                 <span class="track"></span><span class="fill"></span>
                 <input id="brightness" type="range" min="0" max="4" step="1" value="0" disabled>
@@ -60,7 +65,7 @@
               <output id="brightnessValue" for="brightness" aria-hidden="true"></output>
             </div>
             <div class="range">
-              <label for="speed">速度</label>
+              <label for="speed" id="speedLabel">速度</label>
               <div class="slider">
                 <span class="track"></span><span class="fill"></span>
                 <input id="speed" type="range" min="0" max="4" step="1" value="0" disabled>
@@ -70,8 +75,8 @@
           </div>
 
           <footer class="panel-footer">
-            <div class="wells" role="group" aria-label="灯效颜色">
-              <label class="swatch custom" title="自定义颜色">
+            <div class="wells" id="wells" role="group" aria-label="灯效颜色">
+              <label class="swatch custom" id="customSwatch" title="自定义颜色">
                 <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.75v6.5M2.75 6h6.5"/></svg>
                 <input type="color" id="picker" aria-label="自定义颜色" disabled>
               </label>
@@ -83,46 +88,116 @@
           </footer>
         </section>
 
+        <!-- Adaptive Bluetooth Tuning & Per-Keyboard Presets Card -->
+        <section class="panel tuning" id="tuningCard" aria-labelledby="tuningTitle" hidden>
+          <header class="section-head">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/><circle cx="7.5" cy="6" r="1.6" fill="currentColor"/><circle cx="13" cy="10" r="1.6" fill="currentColor"/><circle cx="9.5" cy="14" r="1.6" fill="currentColor"/></svg>
+            <h2 id="tuningTitle">蓝牙响应与预设</h2>
+            <span class="badge-pill" id="tuningBadge">macOS 实时调节</span>
+          </header>
+
+          <div class="ranges">
+            <div class="range wide-label">
+              <label for="btRepeat" id="btRepeatLabel">重复速度</label>
+              <div class="slider">
+                <span class="track"></span><span class="fill"></span>
+                <input id="btRepeat" type="range" min="0" max="4" step="1" value="1" disabled>
+              </div>
+              <output id="btRepeatValue" for="btRepeat" aria-hidden="true">83 ms</output>
+            </div>
+            <div class="range wide-label">
+              <label for="btDelay" id="btDelayLabel">触发延迟</label>
+              <div class="slider">
+                <span class="track"></span><span class="fill"></span>
+                <input id="btDelay" type="range" min="0" max="4" step="1" value="1" disabled>
+              </div>
+              <output id="btDelayValue" for="btDelay" aria-hidden="true">500 ms</output>
+            </div>
+          </div>
+
+          <footer class="panel-footer">
+            <div class="presets" id="btPresets" role="group" aria-label="快捷预设"></div>
+            <div class="actions">
+              <button type="button" class="btn quiet" id="btReset" disabled>恢复默认</button>
+            </div>
+          </footer>
+        </section>
+
+        <!-- Adaptive Keyboard Parameters Card -->
         <section class="panel keyboard" aria-labelledby="keyboardTitle">
           <header class="section-head">
             <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="2.3" y="4.6" width="15.4" height="10.8" rx="2"/><path d="M5.5 8.4h.1m2.9 0h.1m2.9 0h.1m2.9 0h.1M6.5 11.6h7"/></svg>
             <h2 id="keyboardTitle">键盘</h2>
-            <div class="segmented mode" role="group" aria-label="系统模式" aria-describedby="modeNote">
+            <div class="segmented mode" id="modeGroup" role="group" aria-label="系统模式" aria-describedby="modeNote">
               <span class="sr" id="modeNote">切换后立即生效，影响 Win/Command、Alt/Option 键位。</span>
               <button type="button" id="win" title="切换到 Windows 模式，立即生效" aria-pressed="false" disabled>Windows</button>
               <button type="button" id="mac" title="切换到 macOS 模式，立即生效" aria-pressed="false" disabled>macOS</button>
             </div>
           </header>
 
-          <dl class="facts">
-            <div><dt>固件</dt><dd id="firmware">—</dd></div>
+          <!-- USB / 2.4G Hardware Parameters -->
+          <dl class="facts" id="hwFacts">
+            <div><dt id="hwFirmwareLabel">固件</dt><dd id="firmware">—</dd></div>
             <div>
-              <dt><label for="rate">回报率</label></dt>
+              <dt><label for="rate" id="rateLabel">回报率</label></dt>
               <dd><select id="rate" disabled></select></dd>
             </div>
             <div>
-              <dt><label for="sleep">休眠</label></dt>
+              <dt><label for="sleep" id="sleepLabel">休眠</label></dt>
               <dd><select id="sleep" disabled></select></dd>
             </div>
             <div>
-              <dt><label for="nkro">无冲</label></dt>
+              <dt><label for="nkro" id="nkroLabel">无冲</label></dt>
               <dd><select id="nkro" disabled></select></dd>
             </div>
             <div>
-              <dt><label for="low_latency">低延迟</label></dt>
+              <dt><label for="low_latency" id="lowLatencyLabel">低延迟</label></dt>
               <dd><select id="low_latency" disabled></select></dd>
             </div>
             <div>
-              <dt><label for="win_lock">Win 锁</label></dt>
+              <dt><label for="win_lock" id="winLockLabel">Win 锁</label></dt>
               <dd><select id="win_lock" disabled></select></dd>
             </div>
             <div>
-              <dt><label for="swapped" title="WASD 与方向键互换">WASD 互换</label></dt>
+              <dt><label for="swapped" id="swappedLabel" title="WASD 与方向键互换">WASD 互换</label></dt>
               <dd><select id="swapped" disabled></select></dd>
             </div>
             <div>
-              <dt><label for="logo_brightness">Logo 亮度</label></dt>
+              <dt><label for="logo_brightness" id="logoBrightnessLabel">Logo 亮度</label></dt>
               <dd><select id="logo_brightness" disabled></select></dd>
+            </div>
+          </dl>
+
+          <!-- Tailored Bluetooth / Filco Parameters -->
+          <dl class="facts" id="btFacts" hidden>
+            <div data-bt-row="firmware"><dt id="btFirmwareLabel">固件</dt><dd id="btFirmware">—</dd></div>
+            <div data-bt-row="link"><dt id="btLinkLabel">连接</dt><dd id="btLink">—</dd></div>
+            <div data-bt-row="rate"><dt id="btRateLabel">回报率</dt><dd id="btRate">125 Hz</dd></div>
+            <div data-bt-row="nkro"><dt id="btNkroLabel">无冲</dt><dd id="btNkro">—</dd></div>
+            <div data-bt-row="addr"><dt id="btAddrLabel">蓝牙地址</dt><dd id="btAddr">—</dd></div>
+            <div data-bt-row="caps_mode">
+              <dt><label for="btCapsMode" id="btCapsModeLabel">CapsLock</label></dt>
+              <dd><select id="btCapsMode" disabled></select></dd>
+            </div>
+            <div data-bt-row="caps_delay">
+              <dt><label for="btCapsDelay" id="btCapsDelayLabel">Caps 延迟</label></dt>
+              <dd><select id="btCapsDelay" disabled></select></dd>
+            </div>
+            <div data-bt-row="esc_tilde">
+              <dt><label for="btEscTilde" id="btEscTildeLabel">Esc ↔ ~</label></dt>
+              <dd><select id="btEscTilde" disabled></select></dd>
+            </div>
+            <div data-bt-row="bs_backslash">
+              <dt><label for="btBsBackslash" id="btBsBackslashLabel">退格 ↔ \</label></dt>
+              <dd><select id="btBsBackslash" disabled></select></dd>
+            </div>
+            <div data-bt-row="win_lock">
+              <dt><label for="btWinLock" id="btWinLockLabel">Win 锁</label></dt>
+              <dd><select id="btWinLock" disabled></select></dd>
+            </div>
+            <div data-bt-row="swapped">
+              <dt><label for="btSwapped" id="btSwappedLabel">WASD 互换</label></dt>
+              <dd><select id="btSwapped" disabled></select></dd>
             </div>
           </dl>
         </section>
@@ -162,15 +237,15 @@
             <h2 id="chargeTitle" title="最近 90 天的充电记录">充电记录</h2>
           </header>
           <div class="sessions" id="sessions" role="region" aria-labelledby="chargeTitle" tabindex="0"></div>
-          <dl class="runtime" aria-label="续航估算">
-            <div title="按无线使用至少 1 小时且电量下降至少 10 个百分点的记录估算">
-              <dt>满电续航</dt><dd id="runtimeFull">—</dd>
+          <dl class="runtime" id="runtimeGroup" aria-label="续航估算">
+            <div id="runtimeFullTip" title="按无线使用至少 1 小时且电量下降至少 10 个百分点的记录估算">
+              <dt id="runtimeFullLabel">满电续航</dt><dd id="runtimeFull">—</dd>
             </div>
-            <div title="连续无线使用的有效放电段数">
-              <dt>有效放电</dt><dd id="runtimeSegments">—</dd>
+            <div id="runtimeSegmentsTip" title="连续无线使用的有效放电段数">
+              <dt id="runtimeSegmentsLabel">有效放电</dt><dd id="runtimeSegments">—</dd>
             </div>
-            <div title="满 6 段后，比较最近 3 段和最早 3 段的满电续航">
-              <dt>续航变化</dt><dd id="runtimeChange">—</dd>
+            <div id="runtimeChangeTip" title="满 6 段后，比较最近 3 段和最早 3 段的满电续航">
+              <dt id="runtimeChangeLabel">续航变化</dt><dd id="runtimeChange">—</dd>
             </div>
           </dl>
         </section>

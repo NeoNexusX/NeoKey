@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chargeSessions,estimate,filterPointsByDevice,observedDrop,pointTransport,status,isGap,runtimeTrend,sleepLabel,durationLabel,tone} from '../ui/model.mjs'
 import {clock,stamp,ticks} from '../ui/chart.mjs'
+import {dicts,getDict,transportText} from '../ui/i18n.mjs'
 const pt=(m,level,wireless=false,code=1)=>({t:m*60000,level,wireless,code,firmware:'1.10'})
 test('wired 01 percent increase is labelled as inferred',()=>{
  const p=[pt(0,86),pt(4,87),pt(6,88)]
@@ -86,4 +87,13 @@ test('multi-device battery points filter cleanly and distinguish 2.4G vs Bluetoo
  assert.equal(filterPointsByDevice([legacy,bt,filco],'atk-v75x').length,2)
  assert.equal(filterPointsByDevice([legacy,bt,filco],'filco-minila-r').length,1)
  assert.ok(isGap(legacy,bt))
+})
+
+test('zh and en i18n dictionaries stay key-synchronized',()=>{
+ assert.deepEqual(Object.keys(dicts.zh).sort(),Object.keys(dicts.en).sort())
+ assert.equal(dicts.zh.effects.length,dicts.en.effects.length)
+ assert.equal(dicts.zh.swatchNames.length,dicts.en.swatchNames.length)
+ assert.equal(transportText('en','蓝牙'),'Bluetooth')
+ assert.equal(transportText('zh','蓝牙'),'蓝牙')
+ assert.equal(getDict('unknown'),dicts.zh)
 })

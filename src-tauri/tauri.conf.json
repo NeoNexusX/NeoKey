@@ -26,7 +26,7 @@
       "capabilities": [
         {
           "identifier": "panel",
-          "windows": ["main"],
+          "windows": ["main", "popover"],
           "permissions": ["core:event:allow-listen"]
         }
       ],

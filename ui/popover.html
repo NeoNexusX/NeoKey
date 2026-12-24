@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeoKey</title>
+  <link rel="stylesheet" href="popover.css">
+  <script type="module" src="popover.mjs"></script>
+</head>
+<body>
+  <div class="popover-shell" id="shell">
+    <!-- Header: Brand, Device Switcher, Connection Subtitle, Compact Battery -->
+    <header class="pop-head">
+      <img class="pop-brand" src="brand.png" width="24" height="24" alt="" draggable="false">
+      <div class="pop-identity">
+        <button type="button" class="pop-device-btn" id="deviceBtn" disabled>
+          <span class="pop-device-name" id="deviceName">ATK V75X</span>
+          <svg class="pop-switch-icon" id="switchIcon" viewBox="0 0 14 14" aria-hidden="true" hidden>
+            <path d="M4.2 5.2 7 2.4l2.8 2.8M4.2 8.8 7 11.6l2.8-2.8"/>
+          </svg>
+        </button>
+        <div class="pop-sub" id="statusSub" data-state="connecting" role="status">
+          <span class="pop-dot" aria-hidden="true"></span>
+          <span class="pop-sub-text" id="statusText">连接中…</span>
+        </div>
+      </div>
+      <div class="pop-battery" id="batteryBox" hidden>
+        <span class="pop-meter" id="meter" aria-hidden="true"><i id="meterFill"></i></span>
+        <span class="pop-level" id="level">—</span>
+      </div>
+    </header>
+
+    <!-- Main Quick-Control Card -->
+    <main class="pop-card" id="connectedCard">
+      <div class="pop-row">
+        <span class="pop-label" id="modeLabel">系统模式</span>
+        <div class="pop-segmented" id="modeGroup" role="group" aria-label="系统模式">
+          <button type="button" id="winBtn" aria-pressed="false" disabled>Windows</button>
+          <button type="button" id="macBtn" aria-pressed="false" disabled>macOS</button>
+        </div>
+      </div>
+
+      <div class="pop-sep" aria-hidden="true"></div>
+
+      <div class="pop-row">
+        <span class="pop-label" id="rateLabel">回报率</span>
+        <div class="pop-segmented rates" id="rateGroup" role="group" aria-label="回报率">
+          <button type="button" data-rate="125" title="125 Hz" aria-pressed="false" disabled>125</button>
+          <button type="button" data-rate="250" title="250 Hz" aria-pressed="false" disabled>250</button>
+          <button type="button" data-rate="500" title="500 Hz" aria-pressed="false" disabled>500</button>
+          <button type="button" data-rate="1000" title="1000 Hz" aria-pressed="false" disabled>1K</button>
+        </div>
+        <span class="pop-rate-badge" id="rateBadge" hidden>125 Hz</span>
+      </div>
+
+      <div class="pop-sep" aria-hidden="true"></div>
+
+      <!-- USB / 2.4G Brightness + 1-Click Backlight Power -->
+      <div class="pop-control" id="lightControl">
+        <div class="pop-ctrl-head">
+          <span class="pop-ctrl-title">
+            <svg class="pop-ctrl-icon sun" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.8"/>
+              <path d="M8 2v1.4m0 9.2V14M2 8h1.4m9.2 0H14M3.8 3.8l1 1m6.4 6.4 1 1m0-8.4-1 1m-6.4 6.4-1 1"/>
+            </svg>
+            <span id="brightnessLabel">亮度</span>
+            <span class="pop-effect-tag" id="effectTag"></span>
+          </span>
+          <div class="pop-ctrl-right">
+            <output class="pop-value" id="brightnessValue" for="brightnessSlider">0/4</output>
+            <button type="button" class="pop-icon-toggle" id="lightPowerBtn" aria-pressed="false" disabled>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.4v5.2M5.1 4.2a4.6 4.6 0 1 0 5.8 0"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="pop-slider">
+          <span class="track"></span><span class="fill"></span>
+          <input id="brightnessSlider" type="range" min="0" max="4" step="1" value="0" disabled>
+        </div>
+      </div>
+
+      <!-- Bluetooth Key Repeat + 1 Device-Specific Quick Toggle -->
+      <div class="pop-control" id="btControl" hidden>
+        <div class="pop-ctrl-head">
+          <span class="pop-ctrl-title">
+            <svg class="pop-ctrl-icon speed" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 10.6a5.4 5.4 0 1 1 10 0"/>
+              <path d="M8 8.4 10.7 5.7"/>
+              <circle cx="8" cy="9.2" r="1.1" fill="currentColor" stroke="none"/>
+            </svg>
+            <span id="repeatLabel">重复速度</span>
+          </span>
+          <div class="pop-ctrl-right">
+            <output class="pop-value" id="repeatValue" for="repeatSlider">33 ms</output>
+            <button type="button" class="pop-quick-pill" id="btQuickToggle" aria-pressed="false" disabled>Win 锁</button>
+          </div>
+        </div>
+        <div class="pop-slider">
+          <span class="track"></span><span class="fill"></span>
+          <input id="repeatSlider" type="range" min="0" max="4" step="1" value="3" disabled>
+        </div>
+      </div>
+
+      <!-- Read-only Connected Fallback (e.g. Windows Bluetooth) -->
+      <div class="pop-readonly" id="readonlyNote" hidden>
+        <span id="readonlyText">只读模式 · 仅支持查看状态</span>
+      </div>
+    </main>
+
+    <!-- Compact 24h Battery Sparkline Card -->
+    <section class="pop-spark-card" id="sparkCard" aria-label="电量曲线">
+      <div class="pop-spark-head">
+        <span class="pop-spark-title" id="sparkTitle">电量曲线 · 24h</span>
+        <span class="pop-spark-meta" id="sparkMeta"></span>
+      </div>
+      <div class="pop-spark-wrap">
+        <svg class="pop-spark" id="sparkSvg" viewBox="0 0 260 34" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="currentColor" stop-opacity=".26"/>
+              <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g id="sparkPlot"></g>
+        </svg>
+        <span class="pop-spark-empty" id="sparkEmpty" hidden>等待更多采样点</span>
+      </div>
+    </section>
+
+    <!-- Offline State Card -->
+    <main class="pop-card pop-offline" id="offlineCard" hidden>
+      <p class="pop-offline-title" id="offlineTitle">未检测到键盘</p>
+      <p class="pop-offline-sub" id="offlineSub">请连接 USB、2.4G 或蓝牙键盘</p>
+      <button type="button" class="pop-retry-btn" id="retryBtn">重新检测</button>
+    </main>
+
+    <!-- Footer: Open Main Window + Quit -->
+    <footer class="pop-foot">
+      <button type="button" class="pop-open-btn" id="openMainBtn">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2.2" y="3" width="11.6" height="10" rx="2.2"/>
+          <path d="M2.2 6h11.6"/>
+        </svg>
+        <span id="openMainLabel">打开主面板</span>
+      </button>
+      <button type="button" class="pop-quit-btn" id="quitBtn">退出</button>
+    </footer>
+  </div>
+</body>
+</html>

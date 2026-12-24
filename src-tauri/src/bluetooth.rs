@@ -9,6 +9,7 @@ use serde_json::Value;
 
 #[cfg(target_os = "macos")]
 use std::{
+    collections::HashMap,
     process::Command,
     sync::Mutex,
     time::{Duration, Instant},
@@ -71,7 +72,9 @@ const USAGE_DOWN: u64 = 0x7_0000_0051;
 const USAGE_RIGHT: u64 = 0x7_0000_004F;
 
 #[cfg(target_os = "macos")]
-const BT_CACHE_TTL_SECS: u64 = 15;
+const BT_CACHE_FG_TTL_SECS: u64 = 60;
+#[cfg(target_os = "macos")]
+const BT_CACHE_BG_TTL_SECS: u64 = 600;
 
 #[cfg(any(target_os = "macos", test))]
 pub fn is_atk_v75x_name(name: &str) -> bool {
@@ -407,22 +410,60 @@ fn read_pmset_accps() -> String {
         .unwrap_or_default()
 }
 
-/// Discovers connected macOS Bluetooth keyboards.
-/// Caches slow `system_profiler` metadata briefly so setting changes remain instant,
-/// while always reading fresh battery state from fast `pmset -g accps`.
 #[cfg(target_os = "macos")]
-pub fn discover(force_refresh: bool) -> Vec<BluetoothDevice> {
-    static CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+struct BtMetaCache {
+    fetched_at: Instant,
+    sp_json: String,
+    last_pmset: String,
+    choices: Vec<DeviceChoice>,
+}
+
+#[cfg(target_os = "macos")]
+static BT_META_CACHE: Mutex<Option<BtMetaCache>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+static BT_CONFIG_CACHE: Mutex<Option<HashMap<(u16, u16), BluetoothConfig>>> = Mutex::new(None);
+
+/// Returns last discovered Bluetooth choices without spawning any macOS subprocess.
+#[cfg(target_os = "macos")]
+pub fn cached_choices() -> Vec<DeviceChoice> {
+    BT_META_CACHE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|c| c.choices.clone()))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn cached_choices() -> Vec<DeviceChoice> {
+    Vec::new()
+}
+
+/// Discovers connected macOS Bluetooth keyboards.
+/// Reuses cached `system_profiler` metadata aggressively (60s foreground, 10 min background)
+/// so background CPU stays near 0%, while reading fast `pmset -g accps` (~2ms) for live battery.
+#[cfg(target_os = "macos")]
+pub fn discover(force_refresh: bool, background: bool) -> Vec<BluetoothDevice> {
+    let pmset = read_pmset_accps();
+    let ttl = Duration::from_secs(if background {
+        BT_CACHE_BG_TTL_SECS
+    } else {
+        BT_CACHE_FG_TTL_SECS
+    });
+
     let sp = {
-        let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        let valid = !force_refresh
+        let mut guard = BT_META_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let pmset_changed = guard.as_ref().is_some_and(|c| c.last_pmset != pmset);
+        let cache_usable = !force_refresh
+            && !pmset_changed
             && guard
                 .as_ref()
-                .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(BT_CACHE_TTL_SECS));
-        if valid {
+                .is_some_and(|c| c.fetched_at.elapsed() < ttl);
+
+        if cache_usable {
             guard
                 .as_ref()
-                .map(|(_, json)| json.clone())
+                .map(|c| c.sp_json.clone())
                 .unwrap_or_default()
         } else {
             let fresh = Command::new("system_profiler")
@@ -433,7 +474,15 @@ pub fn discover(force_refresh: bool) -> Vec<BluetoothDevice> {
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .unwrap_or_default();
             if !fresh.is_empty() {
-                *guard = Some((Instant::now(), fresh.clone()));
+                let parsed = parse_sp_bluetooth_json(&fresh, &pmset);
+                let choices = parsed.iter().map(BluetoothDevice::choice).collect();
+                *guard = Some(BtMetaCache {
+                    fetched_at: Instant::now(),
+                    sp_json: fresh.clone(),
+                    last_pmset: pmset.clone(),
+                    choices,
+                });
+                return parsed;
             }
             fresh
         }
@@ -441,12 +490,18 @@ pub fn discover(force_refresh: bool) -> Vec<BluetoothDevice> {
     if sp.is_empty() {
         return Vec::new();
     }
-    let pmset = read_pmset_accps();
-    parse_sp_bluetooth_json(&sp, &pmset)
+    let parsed = parse_sp_bluetooth_json(&sp, &pmset);
+    if let Ok(mut guard) = BT_META_CACHE.lock() {
+        if let Some(cache) = guard.as_mut() {
+            cache.last_pmset = pmset;
+            cache.choices = parsed.iter().map(BluetoothDevice::choice).collect();
+        }
+    }
+    parsed
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn discover(_force_refresh: bool) -> Vec<BluetoothDevice> {
+pub fn discover(_force_refresh: bool, _background: bool) -> Vec<BluetoothDevice> {
     Vec::new()
 }
 
@@ -472,9 +527,16 @@ fn hidutil_get(matching: &str, key: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn read_bt_config(vid: u16, pid: u16) -> Option<BluetoothConfig> {
+fn read_bt_config(vid: u16, pid: u16, background_only: bool) -> Option<BluetoothConfig> {
     if vid == 0 || pid == 0 {
         return None;
+    }
+    // Silent background battery polls skip spawning 4× `hidutil` subprocesses and reuse last known state.
+    if background_only {
+        return BT_CONFIG_CACHE
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref()?.get(&(vid, pid)).copied());
     }
     let matching = matching_json(vid, pid);
     let map_out = hidutil_get(&matching, "UserKeyMapping")?;
@@ -492,7 +554,7 @@ fn read_bt_config(vid: u16, pid: u16) -> Option<BluetoothConfig> {
         .map(|v| v.min(500) as u16)
         .unwrap_or(0);
 
-    Some(BluetoothConfig {
+    let cfg = BluetoothConfig {
         mac: km.mac,
         win_lock: km.win_lock,
         swapped: km.swapped,
@@ -502,7 +564,11 @@ fn read_bt_config(vid: u16, pid: u16) -> Option<BluetoothConfig> {
         key_repeat_ms,
         initial_repeat_ms,
         caps_delay_ms,
-    })
+    };
+    if let Ok(mut guard) = BT_CONFIG_CACHE.lock() {
+        guard.get_or_insert_with(HashMap::new).insert((vid, pid), cfg);
+    }
+    Some(cfg)
 }
 
 #[cfg(target_os = "macos")]
@@ -543,12 +609,12 @@ fn write_bt_config(vid: u16, pid: u16, cfg: BluetoothConfig) -> Result<Bluetooth
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("macOS 蓝牙配置写入失败 · {}", stderr.trim()));
     }
-    read_bt_config(vid, pid)
+    read_bt_config(vid, pid, false)
         .ok_or_else(|| "配置已发送但未能回读确认，请检查蓝牙连接。".to_owned())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_bt_config(_vid: u16, _pid: u16) -> Option<BluetoothConfig> {
+fn read_bt_config(_vid: u16, _pid: u16, _background_only: bool) -> Option<BluetoothConfig> {
     None
 }
 
@@ -628,8 +694,8 @@ impl BluetoothDevice {
         }
     }
 
-    pub fn snapshot(&self, request: Option<Request>) -> Result<Snapshot, String> {
-        let mut bt = read_bt_config(self.vid, self.pid);
+    pub fn snapshot(&self, request: Option<Request>, background: bool) -> Result<Snapshot, String> {
+        let mut bt = read_bt_config(self.vid, self.pid, background && request.is_none());
         let can_remap = bt.is_some();
 
         if let Some(req) = request {

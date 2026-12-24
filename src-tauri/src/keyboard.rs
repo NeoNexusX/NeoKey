@@ -267,9 +267,9 @@ pub struct Board {
     writable: bool,
 }
 impl Board {
-    /// Lightweight check whether an ATK V75X is currently present via USB or 2.4G dongle.
-    pub fn probe_choice() -> Option<DeviceChoice> {
-        let api = HidApi::new().ok()?;
+    /// Lightweight check whether an ATK V75X is currently present via USB or 2.4G dongle,
+    /// reusing a shared `HidApi` enumeration so we never scan the HID bus twice per cycle.
+    pub fn probe_choice_with(api: &HidApi) -> Option<DeviceChoice> {
         for pid in [WIRED, DONGLE] {
             let found = api.device_list().any(|d| {
                 d.vendor_id() == VID
@@ -290,8 +290,7 @@ impl Board {
         None
     }
 
-    pub fn open() -> Result<Self> {
-        let api = HidApi::new().map_err(|e| format!("无法打开 HID 接口 · {e}"))?;
+    pub fn open_with(api: &HidApi) -> Result<Self> {
         for pid in [WIRED, DONGLE] {
             let mut devices = api.device_list().filter(|d| {
                 d.vendor_id() == VID
@@ -305,7 +304,7 @@ impl Board {
                 return Err("检测到多个匹配设备，请只保留一把键盘。".into());
             }
             let handle = info
-                .open_device(&api)
+                .open_device(api)
                 .map_err(|e| format!("无法访问键盘，请检查设备权限或退出占用它的驱动。{e}"))?;
             let product = info.product_string().unwrap_or("").trim().to_owned();
             let mut b = Self {
@@ -327,6 +326,12 @@ impl Board {
             return Ok(b);
         }
         Err("请连接 USB 数据线或 2.4G 接收器".into())
+    }
+
+    #[cfg(test)]
+    pub fn open() -> Result<Self> {
+        let api = HidApi::new().map_err(|e| format!("无法打开 HID 接口 · {e}"))?;
+        Self::open_with(&api)
     }
 
     fn packet(&mut self, cmd: u8, off: usize, len: usize, bytes: &[u8]) -> Result<Vec<u8>> {

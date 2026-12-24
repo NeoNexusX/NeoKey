@@ -512,7 +512,8 @@ select {
 .popup select { height: 32px; font-size: 13px; padding: 0 28px 0 11px }
 select:disabled { color: var(--quiet); background: var(--well); box-shadow: none; cursor: default }
 select:enabled:hover { background: var(--control-hover); border-color: var(--line-strong) }
-select:open {
+select:open, select:focus-visible {
+  outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--focus);
 }

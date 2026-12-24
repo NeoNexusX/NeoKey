@@ -3,6 +3,7 @@ use crate::{
     bluetooth::{self, BluetoothDevice},
     keyboard::{Board, DeviceChoice, Request, Snapshot},
 };
+use hidapi::HidApi;
 
 pub const DEFAULT_DEVICE_ID: &str = "atk-v75x";
 
@@ -50,8 +51,8 @@ pub fn pick_target_id(
 pub fn discover_all(
     force_refresh: bool,
 ) -> (Option<DeviceChoice>, Vec<BluetoothDevice>, Vec<DeviceChoice>) {
-    let hid_atk = Board::probe_choice();
-    let bt_devices = bluetooth::discover(force_refresh);
+    let hid_atk = HidApi::new().ok().and_then(|api| Board::probe_choice_with(&api));
+    let bt_devices = bluetooth::discover(force_refresh, false);
     let bt_choices: Vec<DeviceChoice> = bt_devices.iter().map(BluetoothDevice::choice).collect();
     let choices = merge_choices(hid_atk.as_ref(), &bt_choices);
     (hid_atk, bt_devices, choices)
@@ -61,18 +62,39 @@ pub fn inspect_device(
     target_id: Option<&str>,
     request: Option<Request>,
     force_refresh: bool,
+    background: bool,
 ) -> Result<(Vec<DeviceChoice>, Snapshot), String> {
-    let (hid_atk, bt_devices, choices) = discover_all(force_refresh);
+    let api = HidApi::new().ok();
+    let hid_atk = api.as_ref().and_then(Board::probe_choice_with);
+
+    // Fast path for silent background USB/2.4G polls: skip spawning Bluetooth subprocesses entirely.
+    if background
+        && request.is_none()
+        && hid_atk.is_some()
+        && target_id.is_none_or(|id| id == DEFAULT_DEVICE_ID)
+    {
+        if let Some(ref api) = api {
+            let mut board = Board::open_with(api)?;
+            let snapshot = board.snapshot(None)?;
+            let choices = merge_choices(hid_atk.as_ref(), &bluetooth::cached_choices());
+            return Ok((choices, snapshot));
+        }
+    }
+
+    let bt_devices = bluetooth::discover(force_refresh, background);
+    let bt_choices: Vec<DeviceChoice> = bt_devices.iter().map(BluetoothDevice::choice).collect();
+    let choices = merge_choices(hid_atk.as_ref(), &bt_choices);
     let chosen_id = pick_target_id(&choices, target_id, request.is_some())?;
 
     if chosen_id == DEFAULT_DEVICE_ID && hid_atk.is_some() {
-        let mut board = Board::open()?;
+        let api = api.ok_or_else(|| "无法打开 HID 接口".to_owned())?;
+        let mut board = Board::open_with(&api)?;
         let snapshot = board.snapshot(request)?;
         return Ok((choices, snapshot));
     }
 
     if let Some(bt) = bt_devices.iter().find(|d| d.id == chosen_id) {
-        let snapshot = bt.snapshot(request)?;
+        let snapshot = bt.snapshot(request, background)?;
         return Ok((choices, snapshot));
     }
 

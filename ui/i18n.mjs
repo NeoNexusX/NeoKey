@@ -154,7 +154,37 @@ export const dicts = {
     historyReadFailed: '读取历史记录失败。',
     historyWriteFailed: '记录文件写入失败，本次数据仅在窗口内显示。',
     rereadSuffix: ' 已重新读取当前设置。',
-    reconnectSuffix: ' 请重新连接后检查键盘。'
+    reconnectSuffix: ' 请重新连接后检查键盘。',
+
+    // Tray quick-control popover
+    popover: {
+      title: 'NeoKey 快捷控制',
+      openMain: '打开主面板',
+      quit: '退出',
+      switchHint: name => `点击切换到 ${name}`,
+      backlightOn: '背光已开启（点击关闭）',
+      backlightOff: '背光已关闭（点击开启）',
+      lightOff: '已关闭',
+      levelOf: n => `${n}/4`,
+      mode: '系统模式',
+      rate: '回报率',
+      rateSet: hz => `回报率 ${hz} Hz`,
+      rateBtBadge: hz => `${hz} Hz · 蓝牙固定`,
+      brightness: '亮度',
+      repeat: '重复速度',
+      batteryTrend: range => `电量曲线 · ${range}`,
+      waitingTrend: '等待更多采样点',
+      filcoTrendEmpty: '2×AA 电池供电 · 未上报电量',
+      capsCtrl: 'Caps→Ctrl',
+      offlineTitle: '未检测到键盘',
+      offlineSub: '请连接 USB、2.4G 或蓝牙键盘',
+      retry: '重新检测',
+      readOnlySub: '只读模式 · 仅支持查看状态',
+      brightnessSet: n => `亮度 ${n}/4`,
+      backlightToggled: on => (on ? '已开启背光' : '已关闭背光'),
+      toggleUpdated: (name, on) => `${name}：${on ? '开' : '关'}`,
+      repeatSet: ms => `重复速度 ${ms} ms`
+    }
   },
 
   en: {
@@ -311,7 +341,37 @@ export const dicts = {
     historyReadFailed: 'Failed to read battery history.',
     historyWriteFailed: 'Failed to save log; showing in window only.',
     rereadSuffix: ' Re-read current settings.',
-    reconnectSuffix: ' Reconnect and check keyboard.'
+    reconnectSuffix: ' Reconnect and check keyboard.',
+
+    // Tray quick-control popover
+    popover: {
+      title: 'NeoKey Quick Control',
+      openMain: 'Open NeoKey',
+      quit: 'Quit',
+      switchHint: name => `Switch to ${name}`,
+      backlightOn: 'Backlight on (click to turn off)',
+      backlightOff: 'Backlight off (click to turn on)',
+      lightOff: 'Off',
+      levelOf: n => `${n}/4`,
+      mode: 'Mode',
+      rate: 'Polling',
+      rateSet: hz => `Polling ${hz} Hz`,
+      rateBtBadge: hz => `${hz} Hz · BT`,
+      brightness: 'Brightness',
+      repeat: 'Key Repeat',
+      batteryTrend: range => `Battery · ${range}`,
+      waitingTrend: 'Waiting for samples',
+      filcoTrendEmpty: '2×AA powered · Not reported',
+      capsCtrl: 'Caps→Ctrl',
+      offlineTitle: 'No keyboard detected',
+      offlineSub: 'Connect via USB, 2.4G, or Bluetooth',
+      retry: 'Retry',
+      readOnlySub: 'Read-only · Status view only',
+      brightnessSet: n => `Brightness ${n}/4`,
+      backlightToggled: on => (on ? 'Backlight on' : 'Backlight off'),
+      toggleUpdated: (name, on) => `${name}: ${on ? 'On' : 'Off'}`,
+      repeatSet: ms => `Repeat ${ms} ms`
+    }
   }
 }
 

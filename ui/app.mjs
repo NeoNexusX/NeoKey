@@ -59,7 +59,7 @@ const state = {
   error: '', noticeKey: '', range: 1,
   glass: readPref('neokey.glass', 'regular')
 }
-let toastTimer, historyWarning = false
+let toastTimer, historyWarning = false, historyLoadedAt = 0
 
 const T = () => getDict(state.lang)
 const activeId = () => state.device?.id || state.selectedId || DEFAULT_DEVICE_ID
@@ -711,6 +711,27 @@ function buildControls() {
   $('refresh').onclick = () => sync(null, true)
 }
 
+async function refreshFromBackground() {
+  if (state.busy) return
+  try {
+    const cached = await invoke('latest_reading')
+    if (cached?.Ok) {
+      accept(cached.Ok, dirty())
+      render()
+    }
+  } catch {}
+  if (Date.now() - historyLoadedAt > 60_000) {
+    try {
+      state.allPoints = await invoke('history')
+      historyLoadedAt = Date.now()
+      renderBattery()
+    } catch {}
+  }
+  if (Date.now() - state.updated > 25_000) {
+    await sync()
+  }
+}
+
 async function start() {
   buildControls()
   installWindowChrome(invoke)
@@ -718,18 +739,24 @@ async function start() {
   if (state.glass !== 'regular') applyGlass(state.glass, false)
   try {
     state.allPoints = await invoke('history')
+    historyLoadedAt = Date.now()
   } catch {
     historyWarning = true
   }
   await window.__TAURI__.event.listen('keyboard-sample', ({ payload }) => {
-    if (state.busy) return
+    if (document.hidden || state.busy) return
     if (payload.Ok) accept(payload.Ok, dirty())
     else fail(payload.Err)
     render()
   })
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && Date.now() - state.updated > 15_000) sync()
+  await window.__TAURI__.event.listen('panel-shown', () => {
+    refreshFromBackground()
   })
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshFromBackground()
+  })
+  // Avoid an unsolicited blue focus ring on the titlebar select when the panel opens.
+  if (document.activeElement?.id === 'deviceSelect') document.activeElement.blur()
   await sync()
 }
 

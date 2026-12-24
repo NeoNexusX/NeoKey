@@ -29,6 +29,10 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 13.6 5.4 8 8.6 2.4 5.4Z"/><path d="M2.4 8.2 8 11.4l5.6-3.2"/><path d="M2.4 10.9 8 14.1l5.6-3.2"/></svg>
         <span id="glassLabel">液态</span>
       </button>
+      <button type="button" class="tool update-tool" id="updateBtn" aria-label="检查更新" title="检查更新">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4v7.2m0 0-2.7-2.7M8 9.6l2.7-2.7M3.2 12.8h9.6"/></svg>
+        <span class="update-btn-label" id="updateBtnLabel" hidden></span>
+      </button>
       <button type="button" class="tool" id="refresh" aria-label="刷新" title="刷新" disabled>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7M11.7 1.6v2.7H9"/></svg>
       </button>
@@ -42,6 +46,19 @@
 
   <div class="scroll-area">
     <main class="workspace">
+      <div class="update-banner" id="updateBanner" role="status" hidden>
+        <svg class="update-banner-icon" viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="9" cy="9" r="7.2"/>
+          <path d="M9 5.4v5.8m0 0-2.4-2.4M9 11.2l2.4-2.4"/>
+        </svg>
+        <span class="update-banner-text" id="updateBannerText"></span>
+        <div class="update-banner-actions">
+          <button type="button" class="btn primary mini" id="updateBannerView">查看更新</button>
+          <button type="button" class="banner-close" id="updateBannerDismiss" aria-label="稍后">
+            <svg viewBox="0 0 14 14" aria-hidden="true"><path d="m3.8 3.8 6.4 6.4m0-6.4-6.4 6.4"/></svg>
+          </button>
+        </div>
+      </div>
       <p class="notice" id="notice" role="status" hidden></p>
 
       <div class="settings">
@@ -251,6 +268,43 @@
         </section>
       </div>
     </main>
+  </div>
+
+  <!-- Apple Liquid Glass Software Update Confirmation Sheet -->
+  <div class="sheet-backdrop" id="updateSheetBackdrop" hidden>
+    <div class="update-sheet" id="updateSheet" role="dialog" aria-modal="true" aria-labelledby="updateSheetTitle">
+      <header class="sheet-head">
+        <img class="sheet-app-icon" src="brand.png" width="44" height="44" alt="" draggable="false">
+        <div class="sheet-head-copy">
+          <h3 id="updateSheetTitle">检查更新</h3>
+          <div class="sheet-meta" id="updateSheetMeta"></div>
+        </div>
+      </header>
+
+      <div class="sheet-notes-box" id="updateNotesBox" hidden>
+        <pre class="sheet-notes" id="updateNotes"></pre>
+        <button type="button" class="sheet-link" id="updateGithubLink">
+          <span id="updateGithubLinkText">在 GitHub 查看</span>
+          <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M5.2 3.2h5.6v5.6M10.8 3.2 4.2 9.8"/></svg>
+        </button>
+      </div>
+
+      <p class="sheet-message" id="updateSheetMessage" hidden></p>
+
+      <div class="sheet-progress" id="updateProgressBox" hidden>
+        <div class="progress-track" id="updateProgressTrack">
+          <span class="progress-bar" id="updateProgressBar"></span>
+        </div>
+        <span class="progress-label" id="updateProgressLabel"></span>
+      </div>
+
+      <p class="sheet-error" id="updateErrorBox" role="alert" hidden></p>
+
+      <footer class="sheet-foot">
+        <button type="button" class="btn" id="updateSecondaryBtn">稍后再说</button>
+        <button type="button" class="btn primary" id="updatePrimaryBtn">立即更新并重启</button>
+      </footer>
+    </div>
   </div>
 
   <div id="toast" role="status" hidden></div>

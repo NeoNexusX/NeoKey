@@ -24,6 +24,7 @@ const state = {
   updated: 0,
   historyLoadedAt: 0,
   sparkSig: '',
+  updateInfo: null,
   error: '',
   flash: ''
 }
@@ -126,6 +127,13 @@ function renderControls() {
   $('retryBtn').disabled = state.busy
   $('openMainLabel').textContent = p.openMain
   $('quitBtn').textContent = p.quit
+  const chip = $('popUpdateChip')
+  if (state.updateInfo?.available) {
+    chip.textContent = t.update.popoverBadge(state.updateInfo.latest_version)
+    chip.hidden = false
+  } else {
+    chip.hidden = true
+  }
 
   const online = !!d
   $('connectedCard').hidden = !online
@@ -396,6 +404,10 @@ function commitBluetooth(nextCfg, msg) {
 async function hydrate(force = false) {
   syncPrefs()
   await ensureHistory(force)
+  try {
+    const cachedUpd = await invoke('cached_update')
+    if (cachedUpd) state.updateInfo = cachedUpd
+  } catch {}
   if (!force) {
     try {
       const cached = await invoke('latest_reading')
@@ -502,7 +514,7 @@ function bindEvents() {
   }
 
   $('retryBtn').onclick = () => sync(null, true)
-  $('openMainBtn').onclick = () => invoke('open_main')
+  $('openMainBtn').onclick = () => invoke(state.updateInfo?.available ? 'open_main_update' : 'open_main')
   $('quitBtn').onclick = () => invoke('exit_app')
 
   document.addEventListener('keydown', e => {
@@ -538,6 +550,13 @@ async function start() {
     if (typeof payload === 'string') {
       state.glass = payload
       document.documentElement.dataset.glass = payload
+    }
+  })
+
+  await window.__TAURI__.event.listen('update-available', ({ payload }) => {
+    if (payload) {
+      state.updateInfo = payload
+      renderControls()
     }
   })
 

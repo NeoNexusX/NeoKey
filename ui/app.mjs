@@ -57,7 +57,17 @@ const state = {
   selectedId: readPref('neokey.device'),
   device: null, draft: null, btDraft: null, allPoints: [], busy: false, updated: 0,
   error: '', noticeKey: '', range: 1,
-  glass: readPref('neokey.glass', 'regular')
+  glass: readPref('neokey.glass', 'regular'),
+  update: {
+    current: '',
+    info: null,
+    checking: false,
+    installing: false,
+    progress: null,
+    error: '',
+    sheetOpen: false,
+    dismissedTag: readPref('neokey.dismissedUpdate', '')
+  }
 }
 let toastTimer, historyWarning = false, historyLoadedAt = 0
 
@@ -500,9 +510,222 @@ function renderBattery() {
   })
 }
 
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return ''
+  const mb = bytes / (1024 * 1024)
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+function renderUpdate() {
+  const u = T().update
+  const up = state.update
+  const info = up.info
+  const current = info?.current_version || up.current || ''
+
+  // Titlebar button
+  const btn = $('updateBtn')
+  const lbl = $('updateBtnLabel')
+  if (info?.available) {
+    btn.dataset.state = 'available'
+    btn.title = u.availableTitle(info.latest_version)
+    btn.setAttribute('aria-label', btn.title)
+    lbl.textContent = u.availablePill(info.latest_version)
+    lbl.hidden = false
+  } else if (up.checking) {
+    btn.dataset.state = 'checking'
+    btn.title = u.checking
+    btn.setAttribute('aria-label', u.checking)
+    lbl.hidden = true
+  } else {
+    btn.dataset.state = 'idle'
+    btn.title = current ? u.checkTitle(current) : u.recheck
+    btn.setAttribute('aria-label', btn.title)
+    lbl.hidden = true
+  }
+
+  // Inline update banner
+  const showBanner = Boolean(info?.available && !up.sheetOpen && up.dismissedTag !== info.tag)
+  $('updateBanner').hidden = !showBanner
+  if (showBanner) {
+    $('updateBannerText').textContent = u.bannerText(info.current_version, info.latest_version)
+    $('updateBannerView').textContent = u.viewUpdate
+    $('updateBannerDismiss').setAttribute('aria-label', u.dismiss)
+    $('updateBannerDismiss').title = u.dismiss
+  }
+
+  // Modal confirmation sheet
+  $('updateSheetBackdrop').hidden = !up.sheetOpen
+  if (!up.sheetOpen) return
+
+  const meta = $('updateSheetMeta')
+  const notesBox = $('updateNotesBox')
+  const msgEl = $('updateSheetMessage')
+  const progressBox = $('updateProgressBox')
+  const progressTrack = $('updateProgressTrack')
+  const progressBar = $('updateProgressBar')
+  const progressLabel = $('updateProgressLabel')
+  const errBox = $('updateErrorBox')
+  const secondary = $('updateSecondaryBtn')
+  const primary = $('updatePrimaryBtn')
+
+  meta.replaceChildren()
+  const addPill = (text, accent = false) => {
+    const span = document.createElement('span')
+    span.className = accent ? 'sheet-meta-pill accent' : 'sheet-meta-pill'
+    span.textContent = text
+    meta.appendChild(span)
+  }
+  const addMetaText = text => {
+    if (!text) return
+    const span = document.createElement('span')
+    span.textContent = text
+    meta.appendChild(span)
+  }
+
+  if (up.checking && !info?.available) {
+    $('updateSheetTitle').textContent = u.sheetCheckingTitle
+    if (current) addPill(u.currentBadge(current))
+    notesBox.hidden = true
+    msgEl.hidden = true
+    errBox.hidden = true
+    progressBox.hidden = false
+    progressTrack.classList.add('indeterminate')
+    progressBar.style.width = ''
+    progressLabel.textContent = u.checking
+    secondary.textContent = u.later
+    secondary.disabled = false
+    primary.hidden = true
+    return
+  }
+
+  if (info?.available) {
+    $('updateSheetTitle').textContent = u.sheetNewTitle(info.latest_version)
+    addPill(u.versionArrow(info.current_version, info.latest_version), true)
+    const sizeText = formatBytes(info.asset_size)
+    if (sizeText) addMetaText(sizeText)
+    if (info.published_at) addMetaText(info.published_at)
+
+    notesBox.hidden = false
+    $('updateNotes').textContent = info.notes || u.notesEmpty
+    $('updateGithubLinkText').textContent = u.viewOnGithub
+    msgEl.hidden = true
+
+    if (up.installing) {
+      progressBox.hidden = false
+      const stage = up.progress?.stage || 'downloading'
+      const pct = up.progress?.percent
+      if (stage === 'downloading' && pct != null) {
+        progressTrack.classList.remove('indeterminate')
+        progressBar.style.width = `${pct}%`
+        progressLabel.textContent = u.stageDownloading(pct)
+      } else if (stage === 'restarting') {
+        progressTrack.classList.remove('indeterminate')
+        progressBar.style.width = '100%'
+        progressLabel.textContent = u.stageRestarting
+      } else {
+        progressTrack.classList.add('indeterminate')
+        progressBar.style.width = ''
+        progressLabel.textContent =
+          stage === 'verifying' ? u.stageVerifying
+            : stage === 'installing' ? u.stageInstalling
+              : u.stageDownloading(null)
+      }
+    } else {
+      progressBox.hidden = true
+    }
+
+    errBox.hidden = !up.error
+    errBox.textContent = up.error
+
+    secondary.textContent = u.later
+    secondary.disabled = up.installing
+    primary.hidden = false
+    primary.disabled = up.installing
+    primary.textContent = !info.can_install
+      ? u.manualBtn
+      : up.error
+        ? u.retryInstall
+        : u.installBtn
+    return
+  }
+
+  if (up.error) {
+    $('updateSheetTitle').textContent = u.sheetErrorTitle
+    if (current) addPill(u.currentBadge(current))
+    notesBox.hidden = true
+    msgEl.hidden = true
+    progressBox.hidden = true
+    errBox.hidden = false
+    errBox.textContent = up.error
+    secondary.textContent = u.later
+    secondary.disabled = false
+    primary.hidden = false
+    primary.disabled = false
+    primary.textContent = u.recheck
+    return
+  }
+
+  // Up to date
+  $('updateSheetTitle').textContent = u.sheetCurrentTitle
+  if (current) addPill(u.currentBadge(current))
+  notesBox.hidden = true
+  progressBox.hidden = true
+  errBox.hidden = true
+  msgEl.hidden = false
+  msgEl.textContent = u.upToDateNote(current || info?.latest_version || '—')
+  secondary.textContent = u.recheck
+  secondary.disabled = false
+  primary.hidden = false
+  primary.disabled = false
+  primary.textContent = u.done
+}
+
+async function runCheckUpdate(force = false, showFeedback = false) {
+  const up = state.update
+  if (up.checking || up.installing) return
+  up.checking = true
+  up.error = ''
+  renderUpdate()
+  try {
+    const info = await invoke('check_update', { force })
+    up.info = info
+    if (!up.current && info.current_version) up.current = info.current_version
+    writePref('neokey.updateCheckedAt', String(Date.now()))
+    if (showFeedback && !info.available && !up.sheetOpen) {
+      toast(T().update.upToDateToast(info.current_version))
+    }
+  } catch (err) {
+    if (showFeedback || up.sheetOpen) up.error = String(err)
+  } finally {
+    up.checking = false
+    renderUpdate()
+  }
+}
+
+async function startInstallUpdate() {
+  const up = state.update
+  if (!up.info?.available || up.installing) return
+  if (!up.info.can_install) {
+    invoke('open_release_page', { url: up.info.release_url }).catch(() => {})
+    return
+  }
+  up.installing = true
+  up.error = ''
+  up.progress = { stage: 'downloading', percent: 0, detail: null }
+  renderUpdate()
+  try {
+    await invoke('install_update')
+  } catch (err) {
+    up.installing = false
+    up.error = String(err)
+    renderUpdate()
+  }
+}
+
 function render(pending) {
   renderGlass()
   renderStatus()
+  renderUpdate()
   renderLighting()
   renderBluetoothTuning()
   renderKeyboard(pending)
@@ -709,6 +932,67 @@ function buildControls() {
     renderBattery()
   }
   $('refresh').onclick = () => sync(null, true)
+
+  // Software update UI events
+  $('updateBtn').onclick = () => {
+    state.update.sheetOpen = true
+    state.update.error = ''
+    renderUpdate()
+    if (!state.update.info?.available) runCheckUpdate(true, true)
+  }
+  $('updateBannerView').onclick = () => {
+    state.update.sheetOpen = true
+    state.update.error = ''
+    renderUpdate()
+  }
+  $('updateBannerDismiss').onclick = () => {
+    if (state.update.info?.tag) {
+      state.update.dismissedTag = state.update.info.tag
+      writePref('neokey.dismissedUpdate', state.update.dismissedTag)
+    }
+    renderUpdate()
+  }
+  $('updateGithubLink').onclick = () => {
+    const url = state.update.info?.release_url
+    if (url) invoke('open_release_page', { url }).catch(err => toast(String(err)))
+  }
+  $('updateSecondaryBtn').onclick = () => {
+    const up = state.update
+    if (up.installing) return
+    if (up.info && !up.info.available && !up.error && !up.checking) {
+      runCheckUpdate(true, true)
+      return
+    }
+    up.sheetOpen = false
+    up.error = ''
+    renderUpdate()
+  }
+  $('updatePrimaryBtn').onclick = () => {
+    const up = state.update
+    if (up.installing) return
+    if (up.info?.available) {
+      startInstallUpdate()
+    } else if (up.error) {
+      runCheckUpdate(true, true)
+    } else {
+      up.sheetOpen = false
+      renderUpdate()
+    }
+  }
+  $('updateSheetBackdrop').onclick = e => {
+    if (e.target === $('updateSheetBackdrop') && !state.update.installing) {
+      state.update.sheetOpen = false
+      state.update.error = ''
+      renderUpdate()
+    }
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && state.update.sheetOpen && !state.update.installing) {
+      state.update.sheetOpen = false
+      state.update.error = ''
+      renderUpdate()
+    }
+  })
 }
 
 async function refreshFromBackground() {
@@ -752,12 +1036,47 @@ async function start() {
   await window.__TAURI__.event.listen('panel-shown', () => {
     refreshFromBackground()
   })
+  await window.__TAURI__.event.listen('update-available', ({ payload }) => {
+    if (payload) {
+      state.update.info = payload
+      renderUpdate()
+    }
+  })
+  await window.__TAURI__.event.listen('update-progress', ({ payload }) => {
+    if (!payload) return
+    state.update.progress = payload
+    if (payload.stage === 'error') {
+      state.update.installing = false
+      if (payload.detail) state.update.error = payload.detail
+    }
+    renderUpdate()
+  })
+  await window.__TAURI__.event.listen('open-update-sheet', async () => {
+    try {
+      const cached = await invoke('cached_update')
+      if (cached) state.update.info = cached
+    } catch {}
+    state.update.sheetOpen = true
+    state.update.error = ''
+    renderUpdate()
+    if (!state.update.info?.available) runCheckUpdate(true, true)
+  })
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshFromBackground()
   })
   // Avoid an unsolicited blue focus ring on the titlebar select when the panel opens.
   if (document.activeElement?.id === 'deviceSelect') document.activeElement.blur()
+  try {
+    state.update.current = await invoke('app_version')
+    const cached = await invoke('cached_update')
+    if (cached) state.update.info = cached
+  } catch {}
+  renderUpdate()
   await sync()
+  const lastCheck = Number(readPref('neokey.updateCheckedAt', '0')) || 0
+  if (!state.update.info && Date.now() - lastCheck > 6 * 3_600_000) {
+    runCheckUpdate(false, false)
+  }
 }
 
 start()

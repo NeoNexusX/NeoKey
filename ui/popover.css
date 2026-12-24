@@ -664,6 +664,15 @@ html.macos[data-glass="solid"] .pop-spark-card {
 .pop-open-btn svg { width: 13.5px; height: 13.5px; color: var(--accent) }
 .pop-open-btn:hover { background: var(--control-hover); border-color: var(--line-strong) }
 .pop-open-btn:active { transform: scale(.98) }
+.pop-update-chip {
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
 
 .pop-quit-btn {
   flex: none;

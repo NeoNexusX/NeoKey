@@ -4,6 +4,7 @@ mod bluetooth;
 mod devices;
 mod keyboard;
 mod logbook;
+mod updater;
 
 use keyboard::{DeviceChoice, Request};
 use std::{
@@ -26,6 +27,10 @@ static POPOVER_HIDDEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 struct LatestReading(Mutex<Option<Reading>>);
 struct GlassState(Mutex<GlassMode>);
+struct UpdateState {
+    latest: Mutex<Option<updater::UpdateInfo>>,
+    installing: Mutex<bool>,
+}
 
 enum Work {
     Inspect {
@@ -247,7 +252,117 @@ fn open_main(app: AppHandle) {
     if let Some(popover) = app.get_webview_window("popover") {
         let _ = popover.hide();
     }
-    open_panel(&app);
+    open_panel(&app, false);
+}
+
+#[tauri::command]
+fn open_main_update(app: AppHandle) {
+    if let Some(popover) = app.get_webview_window("popover") {
+        let _ = popover.hide();
+    }
+    open_panel(&app, true);
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
+fn cached_update(state: tauri::State<'_, UpdateState>) -> Option<updater::UpdateInfo> {
+    state.latest.lock().ok().and_then(|g| g.clone())
+}
+
+#[tauri::command]
+async fn check_update(
+    app: AppHandle,
+    state: tauri::State<'_, UpdateState>,
+    force: Option<bool>,
+) -> Result<updater::UpdateInfo, String> {
+    if !force.unwrap_or(false) {
+        if let Some(cached) = state.latest.lock().ok().and_then(|g| g.clone()) {
+            return Ok(cached);
+        }
+    }
+    let current = app.package_info().version.to_string();
+    let info = tauri::async_runtime::spawn_blocking(move || updater::check_latest(&current))
+        .await
+        .map_err(|e| format!("检查更新任务中断 · {e}"))??;
+    if let Ok(mut slot) = state.latest.lock() {
+        *slot = Some(info.clone());
+    }
+    if info.available {
+        emit_visible(&app, "update-available", &info);
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    state: tauri::State<'_, UpdateState>,
+    jobs: tauri::State<'_, mpsc::Sender<Work>>,
+) -> Result<(), String> {
+    let info = state
+        .latest
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .filter(|i| i.available)
+        .ok_or_else(|| "当前没有可安装的新版本，请先检查更新。".to_owned())?;
+
+    {
+        let mut guard = state.installing.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard {
+            return Err("正在更新中，请稍候。".into());
+        }
+        *guard = true;
+    }
+
+    let emit_app = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        updater::install_update(&info, |progress| {
+            emit_visible(&emit_app, "update-progress", progress);
+        })
+    })
+    .await
+    .map_err(|e| format!("更新任务异常中断 · {e}"))
+    .and_then(|inner| inner);
+
+    match res {
+        Ok(()) => {
+            // Brief pause so the UI renders the "restarting" state before clean shutdown.
+            let exit_jobs = jobs.inner().clone();
+            let exit_app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(260));
+                if exit_jobs.send(Work::Exit).is_err() {
+                    exit_app.exit(0);
+                }
+            });
+            Ok(())
+        }
+        Err(err) => {
+            if let Ok(mut guard) = state.installing.lock() {
+                *guard = false;
+            }
+            emit_visible(
+                &app,
+                "update-progress",
+                updater::UpdateProgress {
+                    stage: "error",
+                    percent: None,
+                    detail: Some(err.clone()),
+                },
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+fn open_release_page(url: String) -> Result<(), String> {
+    updater::open_release_page(&url)
 }
 
 #[tauri::command]
@@ -338,7 +453,7 @@ fn popover_position(app: &AppHandle, rect: &tauri::Rect) -> Option<PhysicalPosit
     Some(PhysicalPosition::new(x, y))
 }
 
-fn open_panel(app: &AppHandle) {
+fn open_panel(app: &AppHandle, show_update: bool) {
     if let Some(popover) = app.get_webview_window("popover") {
         let _ = popover.hide();
     }
@@ -388,6 +503,15 @@ fn open_panel(app: &AppHandle) {
         let _ = panel.set_focus();
         if existed {
             let _ = panel.emit("panel-shown", ());
+            if show_update {
+                let _ = panel.emit("open-update-sheet", ());
+            }
+        } else if show_update {
+            let delayed = panel.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(450));
+                let _ = delayed.emit("open-update-sheet", ());
+            });
         }
     });
 }
@@ -480,7 +604,7 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
             } = event
             {
                 match button {
-                    MouseButton::Left => open_panel(tray.app_handle()),
+                    MouseButton::Left => open_panel(tray.app_handle(), false),
                     MouseButton::Right => toggle_popover(tray.app_handle(), rect),
                     MouseButton::Middle => {}
                 }
@@ -525,13 +649,17 @@ fn window_is_focused(window: tauri::WebviewWindow) -> Result<bool, String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            open_panel(app)
+            open_panel(app, false)
         }))
         .setup(|app| {
             let (jobs, receiver) = mpsc::channel();
             app.manage(jobs);
             app.manage(LatestReading(Mutex::new(None)));
             app.manage(GlassState(Mutex::new(GlassMode::Regular)));
+            app.manage(UpdateState {
+                latest: Mutex::new(None),
+                installing: Mutex::new(false),
+            });
             match install_tray(app.handle()) {
                 Ok(()) => {
                     #[cfg(target_os = "macos")]
@@ -539,13 +667,35 @@ fn main() {
                 }
                 Err(error) => {
                     eprintln!("NeoKey 托盘不可用: {error}");
-                    open_panel(app.handle());
+                    open_panel(app.handle(), false);
                 }
             }
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("keyboard".into())
                 .spawn(move || monitor(handle, receiver))?;
+            // One-shot quiet GitHub release check shortly after launch; exits immediately after 1 request.
+            let update_handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("update-check".into())
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    let state = update_handle.state::<UpdateState>();
+                    if state.latest.lock().ok().is_some_and(|g| g.is_some()) {
+                        return;
+                    }
+                    let current = update_handle.package_info().version.to_string();
+                    if let Ok(info) = updater::check_latest(&current) {
+                        if let Ok(mut slot) = state.latest.lock() {
+                            if slot.is_none() {
+                                *slot = Some(info.clone());
+                            }
+                        }
+                        if info.available {
+                            emit_visible(&update_handle, "update-available", &info);
+                        }
+                    }
+                })?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -554,8 +704,14 @@ fn main() {
             list_devices,
             set_glass,
             open_main,
+            open_main_update,
             hide_popover,
             exit_app,
+            app_version,
+            cached_update,
+            check_update,
+            install_update,
+            open_release_page,
             logbook::history,
             window_action,
             window_is_focused
@@ -589,7 +745,7 @@ fn main() {
             // Finder may reopen the running app without starting a second process.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
-                open_panel(_app);
+                open_panel(_app, false);
             }
         });
 }

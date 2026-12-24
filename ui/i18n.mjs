@@ -184,6 +184,38 @@ export const dicts = {
       backlightToggled: on => (on ? '已开启背光' : '已关闭背光'),
       toggleUpdated: (name, on) => `${name}：${on ? '开' : '关'}`,
       repeatSet: ms => `重复速度 ${ms} ms`
+    },
+
+    // GitHub release update flow
+    update: {
+      checkTitle: ver => `检查更新（当前 v${ver}）`,
+      checking: '正在检查更新…',
+      availablePill: ver => `v${ver}`,
+      availableTitle: ver => `发现新版本 v${ver}（点击查看）`,
+      bannerText: (cur, next) => `发现新版本 NeoKey v${next}（当前 v${cur}）`,
+      viewUpdate: '查看更新',
+      dismiss: '稍后',
+      sheetNewTitle: ver => `发现新版本 v${ver}`,
+      sheetCurrentTitle: '已是最新版本',
+      sheetCheckingTitle: '正在检查 GitHub 更新…',
+      sheetErrorTitle: '检查更新失败',
+      versionArrow: (cur, next) => `v${cur} → v${next}`,
+      currentBadge: ver => `当前版本 v${ver}`,
+      notesEmpty: '本次发布包含最新功能改进与稳定性优化。',
+      viewOnGithub: '在 GitHub 查看',
+      later: '稍后再说',
+      done: '好',
+      recheck: '重新检查',
+      installBtn: '立即更新并重启',
+      manualBtn: '前往 GitHub 下载',
+      retryInstall: '重试更新',
+      stageDownloading: pct => (pct != null ? `正在下载更新包… ${pct}%` : '正在下载更新包…'),
+      stageVerifying: '正在校验 SHA-256 完整性…',
+      stageInstalling: '正在校验签名并安装新版本…',
+      stageRestarting: '更新完成，正在重启 NeoKey…',
+      upToDateNote: ver => `你当前使用的 NeoKey v${ver} 已是 GitHub 最新发布版本。`,
+      upToDateToast: ver => `已是最新版本（v${ver}）`,
+      popoverBadge: ver => `新版 v${ver}`
     }
   },
 
@@ -371,6 +403,38 @@ export const dicts = {
       backlightToggled: on => (on ? 'Backlight on' : 'Backlight off'),
       toggleUpdated: (name, on) => `${name}: ${on ? 'On' : 'Off'}`,
       repeatSet: ms => `Repeat ${ms} ms`
+    },
+
+    // GitHub release update flow
+    update: {
+      checkTitle: ver => `Check for updates (v${ver})`,
+      checking: 'Checking for updates…',
+      availablePill: ver => `v${ver}`,
+      availableTitle: ver => `NeoKey v${ver} available (click to view)`,
+      bannerText: (cur, next) => `NeoKey v${next} is available (you have v${cur})`,
+      viewUpdate: 'View Update',
+      dismiss: 'Later',
+      sheetNewTitle: ver => `NeoKey v${ver} Available`,
+      sheetCurrentTitle: 'NeoKey Is Up to Date',
+      sheetCheckingTitle: 'Checking GitHub Releases…',
+      sheetErrorTitle: 'Update Check Failed',
+      versionArrow: (cur, next) => `v${cur} → v${next}`,
+      currentBadge: ver => `Version v${ver}`,
+      notesEmpty: 'This release includes the latest improvements and stability fixes.',
+      viewOnGithub: 'View on GitHub',
+      later: 'Later',
+      done: 'Done',
+      recheck: 'Check Again',
+      installBtn: 'Update & Restart',
+      manualBtn: 'Download on GitHub',
+      retryInstall: 'Retry Update',
+      stageDownloading: pct => (pct != null ? `Downloading update… ${pct}%` : 'Downloading update…'),
+      stageVerifying: 'Verifying SHA-256 checksum…',
+      stageInstalling: 'Verifying signature & installing…',
+      stageRestarting: 'Update installed, restarting NeoKey…',
+      upToDateNote: ver => `NeoKey v${ver} is the latest version published on GitHub.`,
+      upToDateToast: ver => `Already up to date (v${ver})`,
+      popoverBadge: ver => `v${ver}`
     }
   }
 }

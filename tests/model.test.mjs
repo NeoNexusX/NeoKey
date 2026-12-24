@@ -92,6 +92,7 @@ test('multi-device battery points filter cleanly and distinguish 2.4G vs Bluetoo
 test('zh and en i18n dictionaries stay key-synchronized',()=>{
  assert.deepEqual(Object.keys(dicts.zh).sort(),Object.keys(dicts.en).sort())
  assert.deepEqual(Object.keys(dicts.zh.popover).sort(),Object.keys(dicts.en.popover).sort())
+ assert.deepEqual(Object.keys(dicts.zh.update).sort(),Object.keys(dicts.en.update).sort())
  assert.equal(dicts.zh.effects.length,dicts.en.effects.length)
  assert.equal(dicts.zh.swatchNames.length,dicts.en.swatchNames.length)
  assert.equal(transportText('en','蓝牙'),'Bluetooth')
